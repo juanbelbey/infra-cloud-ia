@@ -1,0 +1,40 @@
+# Valores por defecto del chart postgres, pensados para GKE.
+#   GKE:        helm upgrade --install postgres helm/charts/postgres --set auth.password=$PG_PASSWORD
+#   k3s / k3d:  ... -f helm/charts/postgres/values-k3s.yaml --set auth.password=dev-local
+# Instalalo con el nombre de release "postgres": la API se conecta al Service
+# "postgres" y lee la clave del Secret "postgres".
+
+image:
+  # Imagen oficial; se fija la versión menor para que un redeploy no cambie
+  # de Postgres sin que lo decidamos.
+  repository: postgres
+  tag: "16.6-alpine"
+  pullPolicy: IfNotPresent
+
+auth:
+  database: tep
+  username: tep
+  # Sin valor en el repo a propósito. En GKE se pasa con
+  # --set auth.password=... (deploy.yml la toma del secret POSTGRES_PASSWORD).
+  # Si no se pasa, se conserva la del cluster o se genera una (ver secret.yaml).
+  # Ojo: Postgres toma la clave SOLO al crear la base (disco vacío). Si después
+  # cambia el Secret, la base sigue con la vieja: hay que hacer
+  # ALTER USER tep PASSWORD '...' o borrar la PVC.
+  password: ""
+
+service:
+  port: 5432
+
+persistence:
+  # Disco persistente (PVC). En GKE, "" usa la StorageClass por defecto
+  # (standard-rwo, un disco pd-balanced).
+  storageClassName: ""
+  size: 2Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

@@ -82,3 +82,34 @@ module "gke" {
 locals {
   artifact_registry_url = "${var.region}-docker.pkg.dev/${var.project_id}/infra-cloud-template"
 }
+
+# ---------------------------------------------------------------------------
+# Trabajo final (TEP): bucket de datos y versiones del modelo.
+#
+# Los nodos de GKE corren con la cuenta de servicio por defecto de Compute
+# Engine (scope cloud-platform, ver modules/gke). Le damos objectAdmin SOLO
+# sobre este bucket, así los pods (API, Job de reentrenamiento, simulador)
+# leen y escriben sin claves JSON. Es la opción simple para el trabajo; en
+# producción se usaría Workload Identity, con una cuenta por servicio.
+# ---------------------------------------------------------------------------
+data "google_compute_default_service_account" "default" {
+  count = var.enable_tep_bucket ? 1 : 0
+}
+
+module "tep_bucket" {
+  source = "../../modules/bucket"
+  count  = var.enable_tep_bucket ? 1 : 0
+
+  name     = "${var.project_id}-tep-data"
+  location = var.region
+
+  object_admin_members = [
+    "serviceAccount:${data.google_compute_default_service_account.default[0].email}",
+  ]
+
+  labels = {
+    environment = "dev"
+    managed_by  = "opentofu"
+    proyecto    = "tep"
+  }
+}

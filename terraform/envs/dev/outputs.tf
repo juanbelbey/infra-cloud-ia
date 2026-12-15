@@ -21,3 +21,8 @@ output "gke_get_credentials" {
   description = "Command that points kubectl at the cluster."
   value       = var.enable_gke ? "gcloud container clusters get-credentials ${module.gke[0].cluster_name} --zone ${var.zone} --project ${var.project_id}" : null
 }
+
+output "tep_bucket" {
+  description = "Trabajo final: bucket de datos y versiones del modelo (gs://...)."
+  value       = var.enable_tep_bucket ? module.tep_bucket[0].url : null
+}
