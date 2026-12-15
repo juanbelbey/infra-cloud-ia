@@ -34,11 +34,6 @@ on:
         required: false
         default: "servicio-patron model"
         type: string
-      tep_bucket:
-        description: "Trabajo final: crear el bucket <project>-tep-data (la cuenta de deploy necesita roles/storage.admin)"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -89,7 +84,6 @@ jobs:
             -var="enable_gke=true" \
             -var="enable_vm=false" \
             -var="enable_artifact_registry=false" \
-            -var="enable_tep_bucket=${{ inputs.tep_bucket }}" \
             -var="servicio_patron_image=$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/app:$IMAGE_TAG"
 
       # Applies exactly the plan above (the reviewer of the environment, if
@@ -141,6 +135,7 @@ jobs:
                 continue
                 ;;
               tep-api)
+                # El bucket lo crea terraform/envs/tep-data (aparte, a mano).
                 extra=(--set model.bucket="${PROJECT_ID}-tep-data")
                 ;;
               *)

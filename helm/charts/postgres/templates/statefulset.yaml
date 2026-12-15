@@ -34,6 +34,10 @@ spec:
             # lost+found en la raíz y Postgres no arranca en una carpeta no vacía.
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+            # Postgres escucha en PGPORT (y pg_isready de las probes lo usa
+            # también): así coincide con service.port si se cambia.
+            - name: PGPORT
+              value: {{ .Values.service.port | quote }}
           readinessProbe:
             exec:
               command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]

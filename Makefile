@@ -21,7 +21,7 @@ K3D_ARGS      ?=
 # (for example model/ or pow/) does not break these targets.
 CHARTS        := $(notdir $(wildcard helm/charts/*))
 IMAGES        := $(foreach d,app model pow,$(if $(wildcard $(d)/Dockerfile),$(d))) anvil-exporter
-TF_ROOTS      := envs/dev envs/prod modules/network modules/vm modules/artifact-registry modules/gke modules/bucket
+TF_ROOTS      := envs/dev envs/prod envs/tep-data modules/network modules/vm modules/artifact-registry modules/gke modules/bucket
 PYTEST        := uv run --python $(PYTHON) --with-requirements requirements.txt --with pytest --with httpx pytest -q
 
 .DEFAULT_GOAL := help

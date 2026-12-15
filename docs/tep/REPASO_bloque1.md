@@ -34,7 +34,7 @@ pedido ───► │  tep-api (Deployment, 1 a 5 pods, HPA)   │
 - **Módulo:** un pedazo reutilizable. Hicimos `modules/bucket` y lo "llamamos" desde `envs/dev/main.tf`, igual que ya se llamaba a `modules/gke`.
 - **State:** un archivo donde OpenTofu anota qué creó. Vive en el bucket `<proyecto>-tfstate` para que todos (y GitHub Actions) vean el mismo.
 - **plan y apply:** `plan` muestra qué haría, sin tocar nada. `apply` lo hace. Siempre se lee el plan antes.
-- **count:** `count = var.enable_tep_bucket ? 1 : 0` es un interruptor: con `true` el bucket existe, con `false` no. Está en `false` por defecto para que el deploy del lab 8 siga igual; `deploy.yml` lo prende con el input `tep_bucket`.
+- **Root aparte:** el bucket vive en `terraform/envs/tep-data`, con **su propio state**, no en `envs/dev`. ¿Por qué? `deploy.yml` aplica `envs/dev` en cada despliegue; si el bucket estuviera ahí, un cambio de configuración podía borrarlo con todos los modelos adentro. Separar el state por "ritmo de cambio" (lo que se toca seguido vs. lo que se crea una vez) es una práctica común. Además tiene `force_destroy = false`: `destroy` falla si el bucket tiene archivos.
 
 ### Permisos (IAM)
 
@@ -59,11 +59,11 @@ pedido ───► │  tep-api (Deployment, 1 a 5 pods, HPA)   │
 | Archivo | Qué hace |
 |---|---|
 | `terraform/modules/bucket/*` | Módulo nuevo: bucket privado, con versionado y permiso para quien se indique |
-| `terraform/envs/dev/main.tf` | Llama al módulo: crea `<proyecto>-tep-data` y le da permiso a los nodos |
+| `terraform/envs/tep-data/*` | Root nuevo, con state propio: crea `<proyecto>-tep-data` y le da permiso a los nodos |
 | `helm/charts/postgres/*` | Chart nuevo: Secret, dos Services, StatefulSet con PVC |
 | `helm/charts/tep-api/*` | Chart nuevo, copiado del `model` del lab 8: Deployment, Service, HPA, variables para Postgres y el bucket |
 | `observability/servicemonitors.yaml` | Prometheus empieza a leer `/metrics` de `tep-api` |
-| `.github/workflows/deploy.yml` | Sabe desplegar `postgres` (con la clave del secret) y `tep-api` (con el bucket) |
+| `.github/workflows/deploy.yml` | Sabe desplegar `postgres` (con la clave del secret, siempre primero) y `tep-api` (apuntando al bucket) |
 | `Makefile` | `make tf-validate` también valida el módulo nuevo |
 
 ---
@@ -145,16 +145,17 @@ kubectl get pods                 # tres pods tep-api
 ```bash
 kill %1                          # corta el port-forward
 helm uninstall tep-api postgres
-kubectl get pvc                  # ¡la PVC sigue! los datos no se borran con helm uninstall
+kubectl get pvc,secret           # ¡la PVC y el Secret siguen! (a propósito, para no perder datos ni la clave)
 kubectl delete pvc data-postgres-0
+kubectl delete secret postgres
 make k3d-down
 ```
 
 ---
 
-## 5. OpenTofu: ver el plan del bucket (15 min)
+## 5. OpenTofu: crear el bucket (15 min)
 
-**Solo `plan`. No hagas `apply`:** el state es el mismo que usó Rodri en el lab 8.
+El bucket tiene su propio state (`infra-cloud-template/tep-data`), separado del de Rodri, así que lo podés aplicar sin tocar nada del lab 8.
 
 Primero, revisá si quedó un cluster prendido (gasta créditos):
 
@@ -163,22 +164,28 @@ PROJECT_ID=diploia-511219        # el proyecto compartido de los labs
 gcloud container clusters list --project $PROJECT_ID
 ```
 
-Después, el plan:
+Después:
 
 ```bash
 make tf-validate                                  # valida todo, sin conectarse a GCP
 gcloud auth application-default login             # una vez, abre el navegador
-cd terraform/envs/dev
+cd terraform/envs/tep-data
 tofu init -backend-config="bucket=${PROJECT_ID}-tfstate"
-tofu plan -var project_id=$PROJECT_ID \
-  -var enable_vm=false -var enable_artifact_registry=false -var enable_gke=true \
-  -var enable_tep_bucket=true
+tofu plan -var project_id=$PROJECT_ID
 ```
 
-Qué buscar en la salida:
-- `module.tep_bucket[0].google_storage_bucket.this` **will be created**.
-- `module.tep_bucket[0].google_storage_bucket_iam_member.object_admins[...]` **will be created**.
-- Si aparece algo de **destroy**, pará y anotá qué es: probablemente un valor que `deploy.yml` pasa distinto (por ejemplo la imagen). Lo vemos juntos.
+Qué tiene que decir el plan: **`Plan: 2 to add, 0 to change, 0 to destroy`**
+- `module.tep_bucket.google_storage_bucket.this` will be created
+- `module.tep_bucket.google_storage_bucket_iam_member.object_admins[...]` will be created
+
+Si dice eso y nada más, aplicalo:
+
+```bash
+tofu apply -var project_id=$PROJECT_ID           # escribí "yes" cuando pregunte
+gcloud storage ls                                 # tiene que aparecer gs://<proyecto>-tep-data/
+```
+
+Si aparece cualquier **destroy** o **change**, no apliques y pegá la salida en el PR.
 
 ---
 
@@ -202,15 +209,19 @@ Porque el repo lo ve cualquiera con acceso. La clave va en un Secret de Kubernet
 Del requests.cpu de cada pod (100m). Si el promedio supera 60m por pod, suma réplicas, hasta 5.
 </details>
 
-<details><summary>5. ¿Qué diferencia hay entre tofu plan y tofu apply?</summary>
+<details><summary>5. ¿Por qué el bucket tiene su propio root y su propio state?</summary>
+Porque deploy.yml aplica envs/dev en cada despliegue. Si el bucket estuviera ahí, un cambio de configuración podía borrarlo con los datos y modelos. Con su propio state solo cambia cuando alguien aplica ese root a mano.
+</details>
+
+<details><summary>6. ¿Qué diferencia hay entre tofu plan y tofu apply?</summary>
 plan muestra qué cambiaría comparando los archivos con el state, sin tocar nada. apply ejecuta esos cambios.
 </details>
 
-<details><summary>6. ¿Cómo hacen los pods para leer el bucket sin una clave JSON?</summary>
+<details><summary>7. ¿Cómo hacen los pods para leer el bucket sin una clave JSON?</summary>
 Corren en nodos con la cuenta de servicio por defecto de Compute Engine, y esa cuenta tiene storage.objectAdmin sobre el bucket. En producción se usaría Workload Identity.
 </details>
 
-<details><summary>7. ¿Para qué sirve el Service "postgres-headless"?</summary>
+<details><summary>8. ¿Para qué sirve el Service "postgres-headless"?</summary>
 Le da al pod del StatefulSet un nombre DNS estable (postgres-0.postgres-headless). Los clientes normales usan el Service "postgres".
 </details>
 
@@ -218,13 +229,13 @@ Le da al pod del StatefulSet un nombre DNS estable (postgres-0.postgres-headless
 
 ## 7. Comandos que tenés que poder explicar
 
-`helm template` · `helm install` / `upgrade` / `uninstall` · `kubectl get pods,svc,pvc` · `kubectl exec` · `kubectl delete pod` · `kubectl port-forward` · `tofu init` · `tofu plan` · `gcloud container clusters list`
+`helm template` · `helm install` / `upgrade` / `uninstall` · `kubectl get pods,svc,pvc` · `kubectl exec` · `kubectl delete pod` · `kubectl port-forward` · `tofu init` · `tofu plan` · `tofu apply` · `gcloud container clusters list`
 
 ---
 
 ## 8. Pendientes que no puedo hacer yo
 
-1. **Permiso para crear el bucket:** la cuenta de servicio que usa `deploy.yml` necesita `roles/storage.admin` en el proyecto. Lo agrega quien administra el proyecto (vos), en IAM. Hasta entonces, el deploy se corre sin marcar `tep_bucket` y todo sigue como en el lab 8.
+1. **Crear el bucket** (sección 5): lo aplicás vos, con tus credenciales. La cuenta de deploy no necesita permisos nuevos.
 2. **Secret `POSTGRES_PASSWORD`** en el repo del grupo: Settings → Secrets and variables → Actions → New repository secret. Como el repo es de Rodri, probablemente tenga que crearlo él. Conviene una clave solo con letras y números, y definirla **antes** del primer deploy: Postgres toma la clave solo al crear la base, y si después cambia hay que hacer `ALTER USER` o borrar la PVC.
 3. **Alerta de presupuesto** en Facturación, si todavía no está.
 

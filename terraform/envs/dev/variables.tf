@@ -61,9 +61,3 @@ variable "nginx_title" {
   type        = string
   default     = "Probando nginx para servir un sitio web"
 }
-
-variable "enable_tep_bucket" {
-  description = "Trabajo final: crear el bucket <project_id>-tep-data para datos y versiones del modelo. Apagado por defecto para que el deploy del lab 8 siga igual; deploy.yml lo prende con el input tep_bucket. Requiere que la cuenta de deploy tenga roles/storage.admin."
-  type        = bool
-  default     = false
-}
