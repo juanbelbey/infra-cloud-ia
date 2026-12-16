@@ -57,10 +57,11 @@ segundo aproximados = `PLANTS × SPEED / 180` (10 plantas a SPEED 60 ≈ 3,3 ped
 | `PLANT_RUNS` | `d00_te` | Corridas, separadas por coma, repartidas en ronda entre las plantas (ej. `d00_te,d04_te`) |
 | `FAULT_PLANT` | vacío | Planta donde se inyecta la falla (`2` o `plant-2`); vacío = sin inyección |
 | `FAULT_RUN` | `d01_te` | Corrida con falla a la que pasa esa planta |
-| `FAULT_AFTER_S` | `120` | Segundos reales desde el arranque hasta inyectar la falla |
+| `FAULT_AFTER_S` | `120` | Segundos reales desde que empieza la simulación (ya con los datos cargados) hasta inyectar la falla |
 | `FAULT_START_ROW` | `160` | Fila de `FAULT_RUN` desde la que se sigue (la falla ya está activa) |
 | `LOOP` | `true` | Al terminar la corrida, vuelve a empezar (si no, la planta se detiene) |
-| `DURATION_S` | `0` | Corta a los N segundos (0 = sin límite) |
+| `DURATION_S` | `0` | Deja de mandar pedidos a los N segundos (0 = sin límite) |
+| `KEEP_ALIVE` | `false` | Al terminar (`DURATION_S` o `LOOP=false`), seguir vivo con `/metrics` en vez de salir. El chart lo pone en `true`: en un Deployment, salir haría que Kubernetes reinicie el pod y las plantas vuelvan a empezar |
 | `REQUEST_TIMEOUT_S` | `5` | Timeout de cada POST |
 | `LOG_EVERY` | `1` | Loguea 1 de cada N respuestas OK por planta (los errores siempre) |
 | `DATA_SOURCE` | `braatz` | `braatz` o `synthetic` |
@@ -73,7 +74,9 @@ segundo aproximados = `PLANTS × SPEED / 180` (10 plantas a SPEED 60 ≈ 3,3 ped
 - `GET /healthz`: 503 mientras carga los datos, 200 cuando las plantas ya corren.
   Si los datos no cargan, el proceso termina con error (en Kubernetes se ve como `CrashLoopBackOff`).
 - `GET /metrics`: `sim_requests_total{plant,status}` (`status="error"` = la API no respondió),
-  `sim_request_seconds` (histograma de latencia vista desde el cliente) y `sim_faults_injected_total{plant}`.
+  `sim_request_seconds` (histograma de latencia vista desde el cliente), `sim_faults_injected_total{plant}` y
+  `sim_ticks_skipped_total{plant}` (pedidos no enviados porque la API tardó más que el intervalo: no se
+  recuperan después todos juntos, para no generar ráfagas).
 
 Logs: una línea JSON por evento (`start`, `download`, `predict`, `fault_injected`, `stop`, errores).
 

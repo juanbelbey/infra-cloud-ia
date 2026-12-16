@@ -79,6 +79,7 @@ class Config:
     duration_s: float = 0.0  # 0 = sin límite
     timeout_s: float = 5.0
     log_every: int = 1
+    keep_alive: bool = False  # al terminar, seguir vivo (Deployment) en vez de salir
     port: int = 8090
 
     @property
@@ -123,6 +124,7 @@ class Config:
                 duration_s=float(get("DURATION_S", d.duration_s)),
                 timeout_s=float(get("REQUEST_TIMEOUT_S", d.timeout_s)),
                 log_every=int(get("LOG_EVERY", d.log_every)),
+                keep_alive=_bool(get("KEEP_ALIVE", "false")),
                 port=int(get("PORT", d.port)),
             )
         except ValueError as exc:
@@ -281,6 +283,7 @@ class Metrics:
         self.latency_sum = 0.0
         self.latency_count = 0
         self.faults: dict[str, int] = {}
+        self.skipped: dict[str, int] = {}
 
     def observe(self, plant: str, status: str, seconds: float) -> None:
         with self._lock:
@@ -296,6 +299,10 @@ class Metrics:
     def fault_injected(self, plant: str) -> None:
         with self._lock:
             self.faults[plant] = self.faults.get(plant, 0) + 1
+
+    def ticks_skipped(self, plant: str, n: int) -> None:
+        with self._lock:
+            self.skipped[plant] = self.skipped.get(plant, 0) + n
 
     def render(self) -> str:
         with self._lock:
@@ -320,6 +327,12 @@ class Metrics:
             ]
             for plant, n in sorted(self.faults.items()):
                 out.append(f'sim_faults_injected_total{{plant="{plant}"}} {n}')
+            out += [
+                "# HELP sim_ticks_skipped_total Pedidos no enviados porque la API tardó más que el intervalo",
+                "# TYPE sim_ticks_skipped_total counter",
+            ]
+            for plant, n in sorted(self.skipped.items()):
+                out.append(f'sim_ticks_skipped_total{{plant="{plant}"}} {n}')
         return "\n".join(out) + "\n"
 
 
@@ -419,7 +432,13 @@ async def run_plant(
             log("run_finished", plant_id=plant.plant_id, run=plant.run)
             return
         # Ritmo fijo: si un pedido tardó, la próxima lectura no se corre.
+        # Si tardó más que el intervalo, los pedidos perdidos NO se mandan
+        # después todos juntos (sería una ráfaga): se saltean y se cuentan.
         next_tick += cfg.interval_s
+        now = loop.time()
+        if next_tick < now:
+            metrics.ticks_skipped(plant.plant_id, int((now - next_tick) // cfg.interval_s) + 1)
+            next_tick = now
         if await _wait(stop, max(0.0, next_tick - loop.time())):
             return
 
@@ -452,7 +471,7 @@ async def simulate(
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):  # kubectl delete pod -> SIGTERM
         try:
-            loop.add_signal_handler(sig, stop.set)
+            loop.add_signal_handler(sig, _stop_all, stop)
         except (NotImplementedError, RuntimeError, ValueError):
             pass  # fuera del hilo principal (tests)
     if cfg.duration_s > 0:
@@ -486,7 +505,24 @@ async def simulate(
     return plants
 
 
+# Pedido de terminar (SIGTERM de Kubernetes o Ctrl+C). Como el proceso es el
+# PID 1 del contenedor, sin un handler propio el kernel ignoraría SIGTERM y
+# Kubernetes tendría que esperar 30 s para matarlo.
+_terminate = threading.Event()
+
+
+def _on_signal(*_: object) -> None:
+    _terminate.set()
+
+
+def _stop_all(stop: asyncio.Event) -> None:
+    _terminate.set()
+    stop.set()
+
+
 def main() -> int:
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _on_signal)
     try:
         cfg = Config.from_env()
     except ValueError as exc:
@@ -502,9 +538,20 @@ def main() -> int:
         log("data_error", error=f"{type(exc).__name__}: {exc}")
         server.shutdown()
         return 1
+    if _terminate.is_set():  # pidieron terminar mientras bajaba los datos
+        server.shutdown()
+        return 0
     state.ready = True
     try:
         asyncio.run(simulate(cfg, runs, state.metrics))
+        for sig in (signal.SIGTERM, signal.SIGINT):  # asyncio deja los de antes
+            signal.signal(sig, _on_signal)
+        if cfg.keep_alive and not _terminate.is_set():
+            # En un Deployment, salir haría que Kubernetes lo reinicie y las
+            # plantas vuelvan a empezar. Queda vivo, sin mandar pedidos, con
+            # /metrics disponible, hasta que lo borren.
+            log("idle", reason="simulación terminada (DURATION_S o LOOP=false)")
+            _terminate.wait()
     finally:
         server.shutdown()
     return 0

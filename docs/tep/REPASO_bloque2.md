@@ -16,7 +16,7 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
  git push a main ──► ci.yml: test ─► build + smoke ─► publish (OIDC) ──► Artifact Registry
                                                                          simulator:<sha>
                                                                          tep-api:<sha> (cuando esté)
- Run workflow ─────► deploy.yml: tofu ─► helm: postgres ─► tep-api ─► simulator
+ Run workflow ─────► deploy.yml: terraform ─► helm: postgres ─► tep-api ─► simulator
                                                          ▲               │
                          ┌───────────── cluster ─────────┼───────────────┘
                          │  simulator (1 pod)  ── POST /predict cada 180/SPEED s, por planta
@@ -39,11 +39,11 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
 **La forma nueva: OIDC + Workload Identity Federation (WIF).** No hay nada guardado:
 
 1. GitHub, en cada job que lo pida, firma un **token OIDC** (un JWT) que dice "soy el workflow `ci` del repo `Rodzilla92/infra-cloud-ia`, rama `main`, commit tal". Vence en minutos.
-2. En GCP hay un **Workload Identity Pool** con un **provider** que confía en el emisor de GitHub (`token.actions.githubusercontent.com`) y tiene una **condición**: solo acepta tokens de ese repo.
+2. En GCP hay un **Workload Identity Pool** con un **provider** que confía en el emisor de GitHub (`token.actions.githubusercontent.com`). Al crearlo se le pone una **condición** (`--attribute-condition`, ver `docs/clase-04.md`) para que solo acepte tokens de ese repo; sin ella, cualquier repo de GitHub podría usarlo.
 3. Google cambia el token de GitHub por uno propio de corta duración (servicio STS) y con él **se hace pasar** (*impersonate*) por la cuenta de servicio `ci-artifact-writer`, que solo tiene `artifactregistry.writer`.
 4. Resultado: credenciales que viven ~1 hora, atadas a ese repo, y que no se pueden copiar a otro lado porque se generan en cada corrida.
 
-**Qué hace `google-github-actions/auth@v2`.** Hace los pasos 1–3 por vos: pide el token OIDC a GitHub, lo cambia en STS, se hace pasar por la cuenta de servicio y deja las credenciales en un archivo temporal con las variables de entorno que leen `gcloud` y `docker`. Por eso después alcanza con `gcloud auth configure-docker`.
+**Qué hace `google-github-actions/auth@v2`.** Pide el token OIDC a GitHub (paso 1) y escribe un **archivo de credenciales de tipo `external_account`**: no tiene ninguna clave, solo dice "para autenticarte, tomá este token de GitHub, cambialo en STS y hacete pasar por tal cuenta de servicio". Exporta la variable que apunta a ese archivo, y `gcloud` (y lo que usa `docker` a través de `gcloud auth configure-docker`) hace los pasos 3 y 4 cuando lo necesita.
 
 **Detalles que importan del archivo:**
 - `permissions: id-token: write` está **solo** en `publish`: es el permiso para pedir el token OIDC. `test` y `build` no lo necesitan (mínimo privilegio).
@@ -55,7 +55,7 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
 - Una **matriz** escribe un job una vez y GitHub lo corre **una vez por cada valor**, en paralelo. `service: [app, model, agentic-rag, simulator]` = 4 jobs de test.
 - Con `include` cada entrada trae sus propios campos: en `build`, `port` dice dónde hacer el smoke test; el simulador agrega `smoke_env: DATA_SOURCE=synthetic` para que el smoke test no dependa de bajar el dataset de GitHub.
 - `tep-api` y `trainer` están **comentados**: si se agregan antes de que exista la carpeta, el job falla (`working-directory` o `docker build ./tep-api` no encuentran nada). Cuando Santi suba sus carpetas, se descomentan las tres matrices (test, build, publish). `trainer` lleva `skip_smoke: true` porque es un Job que corre y termina, sin `/healthz`.
-- Detalle sutil: en las expresiones de Actions `null == false` da **verdadero**, por eso la condición es `!matrix.skip_smoke` y no `matrix.smoke != false`.
+- Detalle sutil: si una entrada no tiene `skip_smoke`, `matrix.skip_smoke` vale `null`. `!null` es `true`, así que con `if: ${{ !matrix.skip_smoke }}` el smoke test corre en todos los servicios menos en el que dice `skip_smoke: true`. (Ojo: en las expresiones de Actions `null == false` da verdadero, por eso no conviene comparar contra `false`.)
 
 ### Tags de imagen por sha
 
@@ -68,8 +68,8 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
 - Cada planta es una **tarea asíncrona** con su propio reloj. Recorre una corrida (`d00_te` = normal, `d01_te` … `d21_te` = con falla desde la fila 160) y en cada paso: arma la ventana de 10 lecturas × 52 variables → `POST /predict` → suma la siguiente lectura.
 - **Tiempo acelerado**: la planta real da una lectura cada 3 min. Con `SPEED=60`, una cada 3 s. Una corrida de 48 h dura 48 min. Sin acelerar, probar una falla llevaría horas y no generaríamos carga suficiente para ver el HPA.
 - **Carga** ≈ `PLANTS × SPEED / 180` pedidos/s (3 plantas, SPEED 60 → 1 pedido/s; 10 plantas, SPEED 600 → 33/s). Son las dos perillas.
-- **Arranque escalonado** (las plantas empiezan repartidas en el intervalo) y **ritmo fijo** (si un pedido tarda, el siguiente no se corre): la carga es pareja, no a ráfagas.
-- **Falla inyectada**: a los `FAULT_AFTER_S` segundos, la planta elegida pasa a `FAULT_RUN` desde la fila 160. La ventana se llena de lecturas con falla **de a una**: la API recién ve 10 de 10 lecturas con falla 10 pasos después. Eso es el *retardo de detección*, algo para el informe.
+- **Arranque escalonado** (las plantas empiezan repartidas en el intervalo) y **ritmo fijo** (si un pedido tarda, el siguiente no se corre): la carga es pareja, no a ráfagas. Si la API tarda **más** que el intervalo, los pedidos perdidos no se mandan después todos juntos: se saltean y se cuentan en `sim_ticks_skipped_total`. Si ese contador sube, la API no da abasto con esa carga.
+- **Falla inyectada**: a los `FAULT_AFTER_S` segundos de empezar la simulación (ya con los datos cargados), la planta elegida pasa a `FAULT_RUN` desde la fila 160. La ventana se llena de lecturas con falla **de a una**: la API recién ve 10 de 10 lecturas con falla 10 pasos después. Eso es el *retardo de detección*, algo para el informe.
 - **Simulador vs k6 (bloque 3)**: el simulador es tráfico **realista y constante** (escenario de falla, varias plantas); k6 es para **medir el máximo** (latencia y throughput con 1, 3 y 5 réplicas).
 - Si la API no responde, el simulador **no se cae**: cuenta `status="error"` y sigue. Si no puede cargar los datos, **sí termina** con error, para que se vea (`CrashLoopBackOff`).
 
@@ -77,6 +77,7 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
 
 - **Deployment de 1 réplica, sin HPA**: dos réplicas mandarían las mismas plantas dos veces. Más carga = más `plants` o `speed`.
 - `strategy: Recreate`: al hacer `helm upgrade`, primero muere el pod viejo y después arranca el nuevo (nunca dos a la vez).
+- `KEEP_ALIVE=true`: si la simulación termina (por ejemplo con `DURATION_S=600` en `extraEnv`), el proceso **no sale**: queda vivo sin mandar pedidos. Si saliera, el Deployment lo reiniciaría y las plantas volverían a empezar (y la falla se inyectaría de nuevo).
 - **`emptyDir`** en `/data`: disco temporal para las corridas descargadas (~800 KB cada una). Se pierde con el pod y se vuelven a bajar: no vale la pena una PVC.
 - Seguridad: usuario no root (10001), sistema de archivos de solo lectura salvo `/data`.
 - **Service** solo para que Prometheus lea `/metrics` (ServiceMonitor `simulator`). Nadie le manda pedidos al simulador.
@@ -88,8 +89,8 @@ Con el bloque 1 el cluster ya sabía **dónde guardar** (bucket, Postgres) y **c
 | Archivo | Qué hace |
 |---|---|
 | `simulator/sim.py` | El simulador: configuración por entorno, lector del dataset (incluye `d00.dat` transpuesto), plantas, inyección de falla, `/healthz`, `/metrics`, logs JSON |
-| `simulator/tests/test_sim.py` | 20 tests sin red: POST con `httpx.MockTransport`, datos sintéticos |
-| `simulator/Dockerfile`, `requirements.txt` | `python:3.12-slim`, solo `httpx==0.27.2`, usuario no root |
+| `simulator/tests/test_sim.py` | 21 tests sin red: POST con `httpx.MockTransport`, datos sintéticos |
+| `simulator/Dockerfile`, `requirements.txt` | `python:3.12-slim`, solo `httpx==0.27.2` (y sus dependencias, fijadas), usuario no root |
 | `simulator/README.md` | Contrato del pedido (**provisorio** hasta que Santi lo confirme) y todas las variables |
 | `simulator/dev/` | API de prueba (`tep-api:local`) para practicar en k3d; no se publica |
 | `helm/charts/simulator/*` | Chart nuevo: Deployment 1 réplica, Service para métricas, `values-k3s.yaml` |
@@ -112,7 +113,7 @@ make doctor
 ### 4.1 Tests y validación sin cluster (10 min)
 
 ```bash
-make test-simulator                 # 20 passed
+make test-simulator                 # 21 passed
 helm lint helm/charts/simulator
 helm lint helm/charts/simulator -f helm/charts/simulator/values-k3s.yaml
 helm template simulator helm/charts/simulator --set fault.enabled=true | less
@@ -126,8 +127,8 @@ Abrí `simulator/tests/test_sim.py` y leé `test_simulate_posts_windows_and_inje
 ```bash
 make build-simulator                                    # simulator:local
 docker run -d --name sim -p 8090:8090 -e DATA_SOURCE=synthetic -e SPEED=600 simulator:local
-curl localhost:8090/healthz                             # {"status": "ok"}
-docker logs sim | head -3                               # "start" y pedidos con status "error"
+curl --retry 5 --retry-all-errors localhost:8090/healthz   # {"status": "ok"} (reintenta mientras arranca)
+docker logs sim | head -3                               # "run_loaded", "start" y un "predict" con status "error"
 curl -s localhost:8090/metrics | grep sim_requests      # contador con status="error"
 docker exec sim id                                      # uid=10001: no corre como root
 docker rm -f sim
@@ -198,35 +199,35 @@ make k3d-down
 
 El bloque 1 ya pasó la revisión en el fork (PR #1). Ahora va al repo del grupo.
 
-> **Antes que nada:** abrí `CONTRIBUTING.md` en `Rodzilla92/infra-cloud-ia`. Cuando armé este repaso no pude leerlo (no aparecía en `main` de forma pública). Si pide otro formato de título, rama o plantilla, **manda lo que diga ese archivo** sobre lo de abajo.
+> **Antes que nada:** abrí `CONTRIBUTING.md` en `Rodzilla92/infra-cloud-ia`. Al preparar esta guía no se pudo leer (no aparecía en `main` de forma pública). Si pide otro formato de título, rama o plantilla, **manda lo que diga ese archivo** sobre lo de abajo.
 
-**1. Traer el upstream y ver si avanzó** (una sola vez se agrega el remoto):
+**1. Traer el upstream** (el remoto se agrega una sola vez):
 
 ```bash
 git remote add upstream https://github.com/Rodzilla92/infra-cloud-ia.git
 git fetch upstream
-git log --oneline infra/bloque-1..upstream/main    # commits del grupo que tu rama no tiene
+git log --oneline infra/bloque-1..upstream/main    # commits del grupo que tu rama no tiene (puede estar vacío)
 ```
 
-**2. Si la lista está vacía**, saltá al paso 3. **Si hay commits**, traelos con merge (no rebase: así no reescribís la historia y `infra/bloque-2`, que sale de esta rama, no se rompe):
+**2. Armar una rama limpia para el upstream.** Los commits de `infra/bloque-1` tienen mensajes de trabajo que no hacen falta en el repo del grupo (revisá el final de cada uno con `git log infra/bloque-1 -3`) y la rama incluye `docs/tep/`, que son tus notas. En vez de mandar esa historia, armá una rama nueva desde `upstream/main` con **un solo commit** con todo el bloque 1 (*squash*):
 
 ```bash
-git switch infra/bloque-1
-git merge upstream/main          # si hay conflictos: resolver, git add, git commit
-git push origin infra/bloque-1
-```
-
-**3. Decidir qué va.** `docs/tep/` tiene tus repasos y notas de trabajo. Preguntale al grupo si los quieren en el repo; si no, abrí el PR desde una rama sin esa carpeta:
-
-```bash
-git switch -c pr/bloque-1 infra/bloque-1
-git rm -r docs/tep && git commit -m "Bloque 1: quitar notas personales del PR"
+git switch -c pr/bloque-1 upstream/main
+git merge --squash infra/bloque-1     # trae los cambios, sin los commits
+git rm -r --cached docs/tep && rm -rf docs/tep   # solo si el grupo no quiere tus notas en el repo
+git status                            # revisá qué va a entrar
+git commit -m "Infra TEP: bucket de datos, Postgres y chart de la API"
+git log --format='%an <%ae>%n%B' -1   # el autor sos vos y el mensaje es solo esa línea
 git push -u origin pr/bloque-1
 ```
 
-**4. Abrir el PR** en GitHub: `Rodzilla92/infra-cloud-ia` → **Pull requests** → **New pull request** → **compare across forks** → base `Rodzilla92/infra-cloud-ia` · `main` ← head `juanbelbey/infra-cloud-ia` · `infra/bloque-1` (o `pr/bloque-1`).
+Si `merge --squash` marca conflictos (el grupo tocó los mismos archivos), resolvelos, `git add` y seguí con el commit. Tu rama `infra/bloque-1` y el PR #1 del fork no cambian; `infra/bloque-2` tampoco.
 
-Título sugerido: `Infra TEP: bucket de datos, Postgres y chart de la API`. Descripción (adaptala):
+> ¿Por qué `upstream/main` y no `main` de tu fork? Porque el grupo puede haber sumado commits desde que hiciste el fork: así tu PR se arma sobre lo último y no lleva cambios viejos.
+
+**3. Abrir el PR** en GitHub: `Rodzilla92/infra-cloud-ia` → **Pull requests** → **New pull request** → **compare across forks** → base `Rodzilla92/infra-cloud-ia` · `main` ← head `juanbelbey/infra-cloud-ia` · `pr/bloque-1`.
+
+Título sugerido: `Infra TEP: bucket de datos, Postgres y chart de la API`. Descripción (adaptala; en "Cómo lo probé" dejá solo lo que hayas corrido de verdad):
 
 ```markdown
 ## Qué incluye
@@ -255,7 +256,7 @@ Porque usamos OIDC + Workload Identity Federation: en cada corrida GitHub firma 
 </details>
 
 <details><summary>2. ¿Qué hace exactamente google-github-actions/auth?</summary>
-Pide el token OIDC a GitHub (por eso el job necesita id-token: write), lo cambia en el STS de Google, se hace pasar por la cuenta de servicio indicada y deja las credenciales temporales donde las leen gcloud y docker.
+Pide el token OIDC a GitHub (por eso el job necesita id-token: write) y escribe un archivo de credenciales external_account, sin claves, que dice cómo cambiar ese token en el STS de Google y de qué cuenta de servicio hacerse pasar. gcloud (y docker, vía gcloud auth configure-docker) hace ese canje cuando lo necesita.
 </details>
 
 <details><summary>3. ¿Por qué id-token: write está solo en el job publish?</summary>
@@ -306,9 +307,9 @@ El smoke test prueba que el contenedor arranca y responde /healthz. Con datos si
 
 ---
 
-## 8. Pendientes que no puedo hacer yo
+## 8. Pendientes para correr a mano
 
-1. **`helm lint` del chart `simulator`** (sección 4.1) y **construir la imagen** (4.2): acá no tengo `helm` ni acceso a Docker Hub. Los tests de Python, el YAML de los workflows y `bash -n` de sus scripts sí pasaron.
+1. **`helm lint` del chart `simulator`** (sección 4.1) y **construir la imagen** (4.2): no se pudieron correr al armar el bloque (sin `helm` ni acceso a Docker Hub). Sí pasaron los tests de Python, la validación del YAML de los workflows y `bash -n` de sus scripts.
 2. **Confirmar con Santi el contrato** de `/predict` (`simulator/README.md`). Si cambia, se toca solo `send_window()`.
 3. **PR del bloque 1 al upstream** (sección 5).
 4. Siguen pendientes del bloque 1: secret `POSTGRES_PASSWORD` en el repo del grupo y crear el bucket con `tofu apply`.

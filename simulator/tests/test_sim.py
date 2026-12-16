@@ -28,6 +28,7 @@ def test_defaults_from_empty_env():
     assert c.plants == 3
     assert c.interval_s == pytest.approx(3.0)  # 180 s / SPEED 60
     assert c.fault_plant == ""
+    assert c.keep_alive is False
 
 
 def test_env_parsing_and_fault_plant_number():
@@ -201,6 +202,20 @@ def test_api_down_is_counted_as_error_not_crash():
     metrics = sim.Metrics()
     asyncio.run(sim.simulate(c, sim.load_runs(c), metrics, transport=httpx.MockTransport(handler)))
     assert 'status="error"' in metrics.render()
+
+
+def test_slow_api_skips_ticks_instead_of_bursting():
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)  # 5 veces el intervalo de 10 ms
+        return httpx.Response(200, json={})
+
+    c = cfg(plants=1, duration_s=0.3)
+    metrics = sim.Metrics()
+    asyncio.run(sim.simulate(c, sim.load_runs(c), metrics, transport=httpx.MockTransport(slow)))
+    # Sin saltear serían ~30 pedidos (uno cada 10 ms); con la API lenta, ~6.
+    assert metrics.latency_count <= 8
+    assert metrics.skipped["plant-1"] >= 10
+    assert 'sim_ticks_skipped_total{plant="plant-1"}' in metrics.render()
 
 
 # --- /healthz y /metrics --------------------------------------------------------

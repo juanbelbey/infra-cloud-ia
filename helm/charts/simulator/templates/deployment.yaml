@@ -24,6 +24,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: simulator
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -31,6 +33,8 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           ports:
             - containerPort: {{ .Values.port }}
               name: http
@@ -51,6 +55,10 @@ spec:
               value: /data
             - name: LOG_EVERY
               value: {{ .Values.logEvery | quote }}
+            # Si la simulación termina (DURATION_S, LOOP=false), quedarse vivo:
+            # salir haría que Kubernetes reinicie el pod y todo vuelva a empezar.
+            - name: KEEP_ALIVE
+              value: "true"
             {{- if .Values.fault.enabled }}
             - name: FAULT_PLANT
               value: {{ .Values.fault.plant | quote }}

@@ -25,7 +25,7 @@ speed: 60
 plantRuns: d00_te
 
 # Inyección de falla: la planta indicada pasa a la corrida con falla a los
-# afterSeconds de arrancar el pod.
+# afterSeconds de empezar la simulación (después de bajar las corridas).
 fault:
   enabled: false
   plant: plant-2
@@ -49,7 +49,8 @@ resources:
     cpu: 250m
     memory: 256Mi
 
-# Variables extra, si hacen falta (ver simulator/README.md):
+# Variables extra, si hacen falta (ver simulator/README.md). Con DURATION_S o
+# LOOP=false, al terminar el pod queda vivo sin mandar pedidos (KEEP_ALIVE).
 #   extraEnv:
 #     - name: DURATION_S
 #       value: "600"
