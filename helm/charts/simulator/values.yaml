@@ -1,0 +1,56 @@
+# Valores por defecto del chart simulator, pensados para GKE.
+#   GKE:       helm upgrade --install simulator helm/charts/simulator \
+#                --set image.repository=$AR/simulator --set image.tag=<sha o vX.Y.Z>
+#   k3s / k3d: ... -f helm/charts/simulator/values-k3s.yaml
+# Instalalo con el nombre de release "simulator", después de tep-api.
+
+image:
+  # Ruta en Artifact Registry: <REGION>-docker.pkg.dev/<PROJECT_ID>/infra-cloud-template/simulator
+  repository: simulator
+  tag: v0
+  pullPolicy: IfNotPresent
+
+# Puerto de /healthz y /metrics del simulador (no recibe pedidos: los genera).
+port: 8090
+
+# A dónde manda los pedidos: el Service del chart tep-api.
+apiUrl: http://tep-api:8000
+
+# Carga generada: PLANTS × SPEED / 180 pedidos por segundo (3 × 60 / 180 = 1/s).
+# Una sola réplica y sin HPA: para más carga se suben PLANTS o SPEED, no los pods
+# (dos réplicas duplicarían las mismas plantas con los mismos plant_id).
+plants: 3
+speed: 60
+# Corridas repartidas en ronda entre las plantas (d00_te = operación normal).
+plantRuns: d00_te
+
+# Inyección de falla: la planta indicada pasa a la corrida con falla a los
+# afterSeconds de arrancar el pod.
+fault:
+  enabled: false
+  plant: plant-2
+  run: d01_te
+  afterSeconds: 120
+  startRow: 160
+
+# braatz = baja las corridas reales de GitHub al arrancar (los nodos de GKE
+# tienen salida a internet); synthetic = datos inventados, sin red.
+data:
+  source: braatz
+
+# Loguea 1 de cada N respuestas OK por planta (con muchas plantas, menos ruido).
+logEvery: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+# Variables extra, si hacen falta (ver simulator/README.md):
+#   extraEnv:
+#     - name: DURATION_S
+#       value: "600"
+extraEnv: []

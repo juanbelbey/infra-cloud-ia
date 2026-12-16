@@ -1,0 +1,6 @@
+apiVersion: v2
+name: simulator
+description: Simulador de plantas TEP (genera los pedidos a tep-api) como Deployment de 1 réplica, para el trabajo final.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

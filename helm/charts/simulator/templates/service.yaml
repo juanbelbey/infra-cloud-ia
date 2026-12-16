@@ -1,0 +1,16 @@
+# Service solo para que Prometheus lea /metrics del simulador (nadie le manda pedidos).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "simulator.fullname" . }}
+  labels:
+    app: {{ include "simulator.fullname" . }}
+    # Label fijo: lo usa el ServiceMonitor de observability/servicemonitors.yaml.
+    app.kubernetes.io/name: simulator
+spec:
+  selector:
+    app: {{ include "simulator.fullname" . }}
+  ports:
+    - port: {{ .Values.port }}
+      targetPort: {{ .Values.port }}
+      name: http

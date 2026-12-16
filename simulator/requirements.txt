@@ -1,0 +1,2 @@
+# Única dependencia: cliente HTTP (asíncrono) para los POST a la API.
+httpx==0.27.2

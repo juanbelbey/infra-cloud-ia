@@ -30,7 +30,7 @@ on:
         required: true
         type: string
       charts:
-        description: "Charts to deploy (space separated, those missing in helm/charts are skipped). Trabajo final: postgres tep-api, solo cuando ci.yml ya publique la imagen tep-api. Default: servicio-patron model."
+        description: "Charts to deploy (space separated, those missing in helm/charts are skipped). Trabajo final: postgres tep-api simulator, solo cuando ci.yml ya publique esas imágenes con este tag. Default: servicio-patron model."
         required: false
         default: "servicio-patron model"
         type: string
@@ -120,9 +120,14 @@ jobs:
           PG_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         run: |
           # postgres va primero: tep-api lee la clave de su Secret al arrancar.
+          # simulator va último: empieza a mandar pedidos apenas arranca, así
+          # que tep-api tiene que estar lista (--wait) antes.
           ordered=""
           case " $CHARTS " in *" postgres "*) ordered="postgres" ;; esac
-          for c in $CHARTS; do [ "$c" = postgres ] || ordered="$ordered $c"; done
+          for c in $CHARTS; do
+            case "$c" in postgres|simulator) ;; *) ordered="$ordered $c" ;; esac
+          done
+          case " $CHARTS " in *" simulator "*) ordered="$ordered simulator" ;; esac
           for chart in $ordered; do
             [ -d "helm/charts/$chart" ] || { echo "skip $chart (not in helm/charts)"; continue; }
             case "$chart" in

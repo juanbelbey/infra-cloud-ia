@@ -1,5 +1,7 @@
 # Class 4 (CI/CD with GitHub Actions and OIDC).
 #   1) pytest for app/, model/, pow/ and the Anvil exporter
+#      (trabajo final TEP: también simulator/; tep-api/ y trainer/ comentados
+#      abajo hasta que Santi suba esas carpetas)
 #   2) docker build + smoke test (/healthz) for each service
 #   3) on a push to main or a vX.Y.Z tag: push to Artifact Registry,
 #      authenticated via Workload Identity Federation (OIDC). No JSON key.
@@ -33,7 +35,15 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [app, model, agentic-rag]
+        service:
+          - app
+          - model
+          - agentic-rag
+          # Trabajo final TEP.
+          - simulator
+          # Descomentar cuando existan las carpetas de Santi (con requirements.txt y tests/):
+          # - tep-api
+          # - trainer
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +67,17 @@ jobs:
             port: 8081
           - service: agentic-rag
             port: 8000
+          # Trabajo final TEP. El smoke test usa datos sintéticos: prueba que
+          # el contenedor arranca, sin depender de bajar el dataset de GitHub.
+          - service: simulator
+            port: 8090
+            smoke_env: DATA_SOURCE=synthetic
+          # Descomentar cuando exista tep-api/ (Santi). Tiene que responder /healthz en 8000.
+          # - service: tep-api
+          #   port: 8000
+          # trainer/ es un Job (corre y termina, sin /healthz): solo se construye.
+          # - service: trainer
+          #   skip_smoke: true
     steps:
       - uses: actions/checkout@v4
 
@@ -64,11 +85,17 @@ jobs:
         run: docker build -t "${{ matrix.service }}:${{ github.sha }}" "./${{ matrix.service }}"
 
       - name: Smoke test (GET /healthz)
+        # Sin skip_smoke en la matriz da null, y !null es true: corre en todos menos trainer.
+        if: ${{ !matrix.skip_smoke }}
         env:
           IMAGE: ${{ matrix.service }}:${{ github.sha }}
           PORT: ${{ matrix.port }}
+          SMOKE_ENV: ${{ matrix.smoke_env }}
         run: |
-          docker run -d --name smoke -p "$PORT:$PORT" "$IMAGE"
+          # Variables extra solo para el smoke test (vacío en los servicios del lab).
+          env_args=()
+          [ -n "$SMOKE_ENV" ] && env_args=(-e "$SMOKE_ENV")
+          docker run -d --name smoke "${env_args[@]}" -p "$PORT:$PORT" "$IMAGE"
           # Retry for up to ~30 s instead of a fixed sleep: runners vary.
           if ! curl -sf --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$PORT/healthz"; then
             echo "::error::the container did not answer /healthz. Its logs:"
@@ -87,7 +114,15 @@ jobs:
       id-token: write # lets THIS job ask GitHub for an OIDC token
     strategy:
       matrix:
-        service: [app, model, agentic-rag]
+        service:
+          - app
+          - model
+          - agentic-rag
+          # Trabajo final TEP: cada imagen se publica como :<git sha> (y :vX.Y.Z en un tag).
+          - simulator
+          # Descomentar junto con las líneas de test y build de arriba:
+          # - tep-api
+          # - trainer
     env:
       REGION: ${{ vars.GCP_REGION || 'us-central1' }}
       AR_REPO: ${{ vars.AR_REPOSITORY || 'infra-cloud-template' }}

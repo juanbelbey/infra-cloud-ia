@@ -85,3 +85,20 @@ spec:
     - port: http
       path: /metrics
       interval: 15s
+---
+# Trabajo final (TEP): métricas del simulador (pedidos, errores y latencia
+# vistos desde el cliente), para comparar con lo que mide la API.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: simulator
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: simulator
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

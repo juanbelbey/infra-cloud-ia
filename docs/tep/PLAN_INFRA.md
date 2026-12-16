@@ -20,21 +20,22 @@ revisión de Juan. Entrega: **domingo 20/12/2026**.
 
 | Bloque | Cuándo | Contenido | Estado |
 |---|---|---|---|
-| 1 | Lun 14/12 | Bucket (OpenTofu, root propio), chart `postgres`, chart `tep-api`, ServiceMonitor, deploy.yml | En revisión |
-| 2 | Mar 15/12 noche | CI/CD con imágenes nuevas; simulador (varias plantas, tiempo acelerado, falla inyectable) + chart | Pendiente |
+| 1 | Lun 14/12 | Bucket (OpenTofu, root propio), chart `postgres`, chart `tep-api`, ServiceMonitor, deploy.yml | En revisión (PR #1 del fork); PR al upstream el mié 16/12 |
+| 2 | Mar 15/12 noche | CI/CD con imágenes nuevas; simulador (varias plantas, tiempo acelerado, falla inyectable) + chart | En revisión (rama `infra/bloque-2`); repaso el mié 16/12 |
 | 3 | Mié 16/12 noche | k6 con ventana TEP y matriz réplicas × concurrencia; plantilla del Job de reentrenamiento; guía de despliegue y apagado | Pendiente |
 | 4 | Vie 18/12 noche | Script para juntar resultados; borrador de la sección "arquitectura real" del informe | Pendiente |
 
 ## Contratos con el resto del grupo
 
 - **Santi (API + entrenamiento):** imagen `tep-api` que escucha en `PORT` (8000 por defecto) y expone `/predict`, `/healthz`, `/metrics`. Lee Postgres de `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` y el modelo de `MODEL_BUCKET` / `MODEL_VERSION`.
-- **Rodri (datos + observabilidad):** sube los datos al bucket `<project>-tep-data`; la API ya tiene ServiceMonitor para que Prometheus la lea.
+- **Simulador → API (provisorio, falta que Santi lo confirme):** `POST /predict` con `{"plant_id": str, "window": [[52 floats] x 10]}`. Detalle en `simulator/README.md`.
+- **Rodri (datos + observabilidad):** sube los datos al bucket `<project>-tep-data`; la API y el simulador ya tienen ServiceMonitor para que Prometheus los lea.
 
 ## Orden de despliegue
 
 1. Una sola vez, a mano: `tofu apply` en `terraform/envs/tep-data` (crea el bucket). Tiene su propio state: ningún deploy lo toca.
-2. `ci.yml` publica la imagen `tep-api` (cuando exista la carpeta de la API de Santi y esté en la matriz).
-3. `deploy.yml` con `charts=postgres tep-api` (postgres se instala primero aunque se escriba al revés).
+2. `ci.yml` publica las imágenes `simulator` (ya está en las matrices) y `tep-api` / `trainer` (descomentar sus líneas cuando existan las carpetas de Santi).
+3. `deploy.yml` con `charts=postgres tep-api simulator`: postgres siempre primero y simulator siempre último, en cualquier orden que se escriban.
 
 ## Pasos manuales (solo Juan, con sus credenciales)
 
