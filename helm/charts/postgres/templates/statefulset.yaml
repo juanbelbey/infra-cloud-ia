@@ -38,14 +38,18 @@ spec:
             # también): así coincide con service.port si se cambia.
             - name: PGPORT
               value: {{ .Values.service.port | quote }}
+          # -h 127.0.0.1: probar por TCP, como se conectan los clientes. En la
+          # primera inicialización la imagen levanta un servidor temporal que
+          # solo escucha por socket Unix; sin -h, el pod quedaría Ready antes
+          # de tiempo y `helm --wait` pasaría a tep-api con Postgres rechazando conexiones.
           readinessProbe:
             exec:
-              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
             exec:
-              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
             initialDelaySeconds: 30
             periodSeconds: 10
           resources:
