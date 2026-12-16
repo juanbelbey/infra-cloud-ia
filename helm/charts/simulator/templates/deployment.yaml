@@ -72,8 +72,10 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-          # readiness: 200 recién cuando bajó los datos y las plantas corren.
-          # liveness: si el proceso se cuelga, Kubernetes lo reinicia.
+          # readiness: /healthz da 200 recién cuando bajó los datos y las plantas corren.
+          # liveness: solo que el servidor responda (TCP). Si usara /healthz,
+          # una descarga lenta de las corridas (503) haría reiniciar el pod en
+          # plena carga, y volvería a empezar a bajarlas.
           readinessProbe:
             httpGet:
               path: /healthz
@@ -81,10 +83,9 @@ spec:
             initialDelaySeconds: 3
             periodSeconds: 5
           livenessProbe:
-            httpGet:
-              path: /healthz
+            tcpSocket:
               port: {{ .Values.port }}
-            initialDelaySeconds: 60
+            initialDelaySeconds: 10
             periodSeconds: 20
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

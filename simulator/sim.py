@@ -434,11 +434,18 @@ async def run_plant(
         # Ritmo fijo: si un pedido tardó, la próxima lectura no se corre.
         # Si tardó más que el intervalo, los pedidos perdidos NO se mandan
         # después todos juntos (sería una ráfaga): se saltean y se cuentan.
+        # La planta igual "produce" esas lecturas: el dataset avanza al ritmo
+        # de SPEED aunque la API esté lenta, como en una planta real.
         next_tick += cfg.interval_s
         now = loop.time()
         if next_tick < now:
-            metrics.ticks_skipped(plant.plant_id, int((now - next_tick) // cfg.interval_s) + 1)
-            next_tick = now
+            skipped = int((now - next_tick) // cfg.interval_s) + 1
+            metrics.ticks_skipped(plant.plant_id, skipped)
+            next_tick += skipped * cfg.interval_s
+            for _ in range(skipped):
+                if not plant.advance():
+                    log("run_finished", plant_id=plant.plant_id, run=plant.run)
+                    return
         if await _wait(stop, max(0.0, next_tick - loop.time())):
             return
 

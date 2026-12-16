@@ -76,7 +76,8 @@ segundo aproximados = `PLANTS × SPEED / 180` (10 plantas a SPEED 60 ≈ 3,3 ped
 - `GET /metrics`: `sim_requests_total{plant,status}` (`status="error"` = la API no respondió),
   `sim_request_seconds` (histograma de latencia vista desde el cliente), `sim_faults_injected_total{plant}` y
   `sim_ticks_skipped_total{plant}` (pedidos no enviados porque la API tardó más que el intervalo: no se
-  recuperan después todos juntos, para no generar ráfagas).
+  recuperan después todos juntos, para no generar ráfagas; las lecturas igual avanzan, así el dataset
+  sigue al ritmo de `SPEED`).
 
 Logs: una línea JSON por evento (`start`, `download`, `predict`, `fault_injected`, `stop`, errores).
 

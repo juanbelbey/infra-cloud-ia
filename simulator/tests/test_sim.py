@@ -211,10 +211,14 @@ def test_slow_api_skips_ticks_instead_of_bursting():
 
     c = cfg(plants=1, duration_s=0.3)
     metrics = sim.Metrics()
-    asyncio.run(sim.simulate(c, sim.load_runs(c), metrics, transport=httpx.MockTransport(slow)))
+    plants = asyncio.run(
+        sim.simulate(c, sim.load_runs(c), metrics, transport=httpx.MockTransport(slow))
+    )
     # Sin saltear serían ~30 pedidos (uno cada 10 ms); con la API lenta, ~6.
     assert metrics.latency_count <= 8
     assert metrics.skipped["plant-1"] >= 10
+    # Las lecturas salteadas igual avanzan: el dataset sigue al ritmo de SPEED.
+    assert plants[0].row >= 10 + 20
     assert 'sim_ticks_skipped_total{plant="plant-1"}' in metrics.render()
 
 
