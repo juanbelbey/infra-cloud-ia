@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tep-api
+description: API de detección de fallas TEP (FastAPI) como Deployment + HPA, para el trabajo final.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,100 @@
+# Deployment de 1 réplica, sin HPA: el simulador es el cliente que genera la
+# carga, no un servicio que la recibe. Si el pod se reinicia, las plantas
+# vuelven a empezar sus corridas (no guarda nada que haya que conservar).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "simulator.fullname" . }}
+  labels:
+    app: {{ include "simulator.fullname" . }}
+spec:
+  replicas: 1
+  # Recreate: nunca dos simuladores a la vez mandando los mismos plant_id.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "simulator.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "simulator.fullname" . }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: simulator
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: {{ .Values.port }}
+              name: http
+          env:
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            - name: API_URL
+              value: {{ .Values.apiUrl | quote }}
+            - name: PLANTS
+              value: {{ .Values.plants | quote }}
+            - name: SPEED
+              value: {{ .Values.speed | quote }}
+            - name: PLANT_RUNS
+              value: {{ .Values.plantRuns | quote }}
+            - name: DATA_SOURCE
+              value: {{ .Values.data.source | quote }}
+            - name: DATA_DIR
+              value: /data
+            - name: LOG_EVERY
+              value: {{ .Values.logEvery | quote }}
+            # Si la simulación termina (DURATION_S, LOOP=false), quedarse vivo:
+            # salir haría que Kubernetes reinicie el pod y todo vuelva a empezar.
+            - name: KEEP_ALIVE
+              value: "true"
+            {{- if .Values.fault.enabled }}
+            - name: FAULT_PLANT
+              value: {{ .Values.fault.plant | quote }}
+            - name: FAULT_RUN
+              value: {{ .Values.fault.run | quote }}
+            - name: FAULT_AFTER_S
+              value: {{ .Values.fault.afterSeconds | quote }}
+            - name: FAULT_START_ROW
+              value: {{ .Values.fault.startRow | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # readiness: /healthz da 200 recién cuando bajó los datos y las plantas corren.
+          # liveness: solo que el servidor responda (TCP). Si usara /healthz,
+          # una descarga lenta de las corridas (503) haría reiniciar el pod en
+          # plena carga, y volvería a empezar a bajarlas.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.port }}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: {{ .Values.port }}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        # Disco temporal para las corridas descargadas (~800 KB cada una):
+        # se pierde con el pod y se vuelven a bajar, no hace falta una PVC.
+        - name: data
+          emptyDir:
+            sizeLimit: 100Mi

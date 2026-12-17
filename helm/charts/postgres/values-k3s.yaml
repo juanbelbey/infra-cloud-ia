@@ -1,0 +1,5 @@
+# Overrides para un cluster local k3s / k3d. k3s trae la StorageClass
+# "local-path", que guarda el volumen en el disco del nodo.
+persistence:
+  storageClassName: local-path
+  size: 1Gi
