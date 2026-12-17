@@ -8,10 +8,11 @@ variable "location" {
   type        = string
 }
 
+# false por defecto: borrar datos tiene que ser una decisión explícita.
 variable "force_destroy" {
   description = "Si es true, destroy borra el bucket aunque tenga objetos."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "object_admin_members" {

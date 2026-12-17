@@ -12,8 +12,8 @@ resource "google_storage_bucket" "this" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
-  # Bucket de un trabajo práctico: `tofu destroy` lo borra aunque tenga
-  # objetos. En producción real esto iría en false.
+  # En false (el valor por defecto), `tofu destroy` falla si el bucket
+  # tiene objetos: para borrarlo hay que vaciarlo antes, a propósito.
   force_destroy = var.force_destroy
 
   # Conserva versiones anteriores de un objeto que se pisa por error

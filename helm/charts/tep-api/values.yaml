@@ -56,3 +56,30 @@ model:
 #     - name: LOG_LEVEL
 #       value: info
 extraEnv: []
+
+# Reentrenamiento (imagen trainer de Santi): CronJob suspendido que sirve de
+# molde (ver templates/trainer-cronjob.yaml). Apagado: no crea nada.
+#   helm upgrade tep-api helm/charts/tep-api --reuse-values --set trainer.enabled=true
+#   kubectl create job tep-train-$(date +%Y%m%d-%H%M) --from=cronjob/tep-api-trainer
+trainer:
+  enabled: false
+  image:
+    # Vacío = misma ruta que image.repository cambiando tep-api por trainer.
+    repository: ""
+    # Vacío = el mismo tag que la API (ci.yml publica todo con el mismo sha).
+    tag: ""
+  # suspend: true = nunca corre solo, solo con `kubectl create job --from`.
+  suspend: true
+  schedule: "0 3 * * 0"
+  backoffLimit: 1
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 21600
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  # Variables extra que necesite el trainer (por ejemplo, qué corridas usar).
+  extraEnv: []

@@ -1,0 +1,77 @@
+# Job de k6 para la API TEP (mismo patrón que loadtest/k6-job.yaml): la carga
+# sale de ADENTRO del cluster y le pega al Service por nombre, así se reparte
+# entre todas las réplicas (un port-forward manda todo a un solo pod).
+#
+# Es una plantilla: run-matrix.sh reemplaza los __VALORES__ en cada corrida.
+# El script y los datos salen del ConfigMap k6-tep:
+#   kubectl create configmap k6-tep --from-file=loadtest/tep/k6-tep.js \
+#     --from-file=loadtest/tep/tep-rows.json --dry-run=client -o yaml | kubectl apply -f -
+#
+# Al terminar, el contenedor imprime el resumen JSON (--summary-export) entre
+# dos marcas, para poder sacarlo con `kubectl logs` aunque el pod ya no corra.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __NAME__
+  labels:
+    app: k6-tep
+spec:
+  # Una corrida que falla no se repite: queremos medir, no reintentar.
+  backoffLimit: 0
+  # Se borra sola a la hora; run-matrix.sh ya guardó el resumen.
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: k6-tep
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:2.3.0
+          command: ["sh", "-c"]
+          # Si k6 termina con error (por ejemplo, un umbral no se cumple: exit
+          # 99) igual imprime el resumen y conserva el código de salida.
+          args:
+            - |
+              k6 run --summary-export=/out/summary.json /scripts/k6-tep.js
+              rc=$?
+              echo "===K6_SUMMARY_BEGIN==="
+              # Sin archivo no se imprime nada: run-matrix.sh avisa "sin resumen".
+              cat /out/summary.json 2>/dev/null || true
+              echo
+              echo "===K6_SUMMARY_END==="
+              exit $rc
+          env:
+            - name: TARGET_URL
+              value: "__TARGET_URL__"
+            - name: VUS
+              value: "__VUS__"
+            - name: DURATION
+              value: "__DURATION__"
+            - name: WARMUP
+              value: "__WARMUP__"
+            - name: FORMAT
+              value: "__FORMAT__"
+            - name: TEST_ID
+              value: "__NAME__"
+          # k6 también usa CPU: si se queda corto, la latencia medida incluye
+          # su propia espera y no solo la de la API.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+            - name: out
+              mountPath: /out
+      volumes:
+        - name: script
+          configMap:
+            name: k6-tep
+        - name: out
+          emptyDir: {}

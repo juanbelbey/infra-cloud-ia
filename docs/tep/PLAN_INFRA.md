@@ -20,9 +20,9 @@ revisión de Juan. Entrega: **domingo 20/12/2026**.
 
 | Bloque | Cuándo | Contenido | Estado |
 |---|---|---|---|
-| 1 | Lun 14/12 | Bucket (OpenTofu, root propio), chart `postgres`, chart `tep-api`, ServiceMonitor, deploy.yml | En revisión (PR #1 del fork); PR al upstream el mié 16/12 |
-| 2 | Mar 15/12 noche | CI/CD con imágenes nuevas; simulador (varias plantas, tiempo acelerado, falla inyectable) + chart | En revisión (rama `infra/bloque-2`); repaso el mié 16/12 |
-| 3 | Mié 16/12 noche | k6 con ventana TEP y matriz réplicas × concurrencia; plantilla del Job de reentrenamiento; guía de despliegue y apagado | Pendiente |
+| 1 | Lun 14/12 | Bucket (OpenTofu, root propio), chart `postgres`, chart `tep-api`, ServiceMonitor, deploy.yml | En revisión (PR #1 del fork); va al upstream en un solo PR junto con los bloques 2 y 3 (`REPASO_bloque3.md` §5) |
+| 2 | Mar 15/12 noche | CI/CD con imágenes nuevas; simulador (varias plantas, tiempo acelerado, falla inyectable) + chart | En revisión (PR #2 del fork); sin practicar todavía |
+| 3 | Mié 16/12 noche | k6 con ventana TEP y matriz réplicas × concurrencia (`loadtest/tep/`); plantilla del Job de reentrenamiento (CronJob suspendido en `tep-api`); guía de despliegue y apagado (`DEPLOY.md`) | En revisión (rama `infra/bloque-3`, PR #3 del fork); práctica en GKE el sáb 19/12 |
 | 4 | Vie 18/12 noche | Script para juntar resultados; borrador de la sección "arquitectura real" del informe | Pendiente |
 
 ## Contratos con el resto del grupo
@@ -30,12 +30,15 @@ revisión de Juan. Entrega: **domingo 20/12/2026**.
 - **Santi (API + entrenamiento):** imagen `tep-api` que escucha en `PORT` (8000 por defecto) y expone `/predict`, `/healthz`, `/metrics`. Lee Postgres de `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` y el modelo de `MODEL_BUCKET` / `MODEL_VERSION`.
 - **Simulador → API (provisorio, falta que Santi lo confirme):** `POST /predict` con `{"plant_id": str, "window": [[52 floats] x 10]}`. Detalle en `simulator/README.md`.
 - **Rodri (datos + observabilidad):** sube los datos al bucket `<project>-tep-data`; la API y el simulador ya tienen ServiceMonitor para que Prometheus los lea.
+- **Contrato propuesto por Rodri** (`docs/tf/contrato-integracion.md`, rama `feat/tep-evaluacion-observabilidad` del upstream, PR #4): el cuerpo usa `readings` (10 × 52) más `run_id`, `sample_index` y `sample_timestamp`; namespace `tep`, Service con label `app.kubernetes.io/name=tep-api` y puerto `http`. k6 soporta los dos formatos (`--format simulator|contrato`); el simulador sigue con `window` hasta que Santi decida. Falta acordar el namespace (`deploy.yml` usa `default`).
+- **Pruebas de carga:** `loadtest/tep/run-matrix.sh` (12 combinaciones con HPA apagado + prueba de HPA), k6 como Job adentro del cluster; resultados en `loadtest/tep/results/<fecha>/`.
 
 ## Orden de despliegue
 
 1. Una sola vez, a mano: `tofu apply` en `terraform/envs/tep-data` (crea el bucket). Tiene su propio state: ningún deploy lo toca.
 2. `ci.yml` publica las imágenes `simulator` (ya está en las matrices) y `tep-api` / `trainer` (descomentar sus líneas cuando existan las carpetas de Santi).
 3. `deploy.yml` con `charts=postgres tep-api simulator`: postgres siempre primero y simulator siempre último, en cualquier orden que se escriban.
+4. Observabilidad, verificación, matriz de carga y apagado: `docs/tep/DEPLOY.md`.
 
 ## Pasos manuales (solo Juan, con sus credenciales)
 

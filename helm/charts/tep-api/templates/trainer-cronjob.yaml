@@ -1,0 +1,81 @@
+{{- /*
+Plantilla del Job de reentrenamiento (imagen trainer de Santi).
+
+Por qué un CronJob suspendido y no un Job suelto:
+- Un Job de Kubernetes es inmutable y corre apenas se crea: si viviera en el
+  chart, cada `helm upgrade` (también los de run-matrix.sh) intentaría
+  cambiarlo o relanzarlo.
+- Un CronJob con suspend: true no corre nunca solo; es el molde. Cada
+  reentrenamiento se lanza a mano con:
+    kubectl create job tep-train-$(date +%Y%m%d-%H%M) --from=cronjob/tep-api-trainer
+  y sale un Job nuevo con todo lo de abajo (backoffLimit, ttl, variables).
+- Si algún día se quiere periódico: --set trainer.suspend=false (y schedule).
+
+Apagado por defecto (trainer.enabled=false): no crea nada. Se prende con
+  helm upgrade tep-api helm/charts/tep-api --reuse-values --set trainer.enabled=true
+Los valores se leen con default/dig para que funcione también con
+--reuse-values sobre un release instalado antes de que existiera "trainer".
+*/ -}}
+{{- $t := .Values.trainer | default dict }}
+{{- if $t.enabled }}
+{{- $img := .Values.image | default dict }}
+{{- /* Sin repositorio propio: misma ruta de Artifact Registry que la API, cambiando tep-api por trainer. */}}
+{{- $repo := dig "image" "repository" "" $t }}
+{{- if not $repo }}
+{{- if contains "/" (toString $img.repository) }}
+{{- $repo = printf "%s/trainer" (dir $img.repository) }}
+{{- else }}
+{{- $repo = "trainer" }}
+{{- end }}
+{{- end }}
+{{- /* Mismo tag que la API: ci.yml publica todas las imágenes con el mismo sha. */}}
+{{- $tag := dig "image" "tag" "" $t | default $img.tag }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "tep-api.fullname" . }}-trainer
+  labels:
+    app: {{ include "tep-api.fullname" . }}-trainer
+spec:
+  schedule: {{ $t.schedule | default "0 3 * * 0" | quote }}
+  suspend: {{ if hasKey $t "suspend" }}{{ $t.suspend }}{{ else }}true{{ end }}
+  # Si se programa (suspend: false), nunca dos a la vez escribiendo en el
+  # bucket. Ojo: no frena los lanzados a mano con `kubectl create job --from`.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # Pocos reintentos: si falla, falla por algo que hay que mirar (datos,
+      # bucket), no por mala suerte; reintentar 6 veces solo gasta nodos.
+      backoffLimit: {{ if hasKey $t "backoffLimit" }}{{ $t.backoffLimit }}{{ else }}1{{ end }}
+      # Tope de duración: un entrenamiento colgado no queda gastando créditos.
+      activeDeadlineSeconds: {{ if hasKey $t "activeDeadlineSeconds" }}{{ $t.activeDeadlineSeconds }}{{ else }}3600{{ end }}
+      # El Job terminado (y su pod con los logs) se borra solo después de este
+      # tiempo: da margen para leer `kubectl logs job/...`.
+      ttlSecondsAfterFinished: {{ if hasKey $t "ttlSecondsAfterFinished" }}{{ $t.ttlSecondsAfterFinished }}{{ else }}21600{{ end }}
+      template:
+        metadata:
+          labels:
+            app: {{ include "tep-api.fullname" . }}-trainer
+        spec:
+          # Un Job no se reinicia en el mismo pod: si falla, el Job decide
+          # (con backoffLimit) si crea otro.
+          restartPolicy: Never
+          containers:
+            - name: trainer
+              image: "{{ $repo }}:{{ $tag }}"
+              imagePullPolicy: {{ $img.pullPolicy | default "IfNotPresent" }}
+              env:
+                # Dónde leer los datos y escribir la versión nueva del modelo.
+                - name: MODEL_BUCKET
+                  value: {{ (.Values.model | default dict).bucket | default "" | quote }}
+                {{- if (.Values.postgres | default dict).enabled }}
+                {{- include "tep-api.pgEnv" . | nindent 16 }}
+                {{- end }}
+                {{- with $t.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              resources:
+                {{- toYaml ($t.resources | default (dict "requests" (dict "cpu" "500m" "memory" "1Gi") "limits" (dict "cpu" "1" "memory" "2Gi"))) | nindent 16 }}
+{{- end }}
