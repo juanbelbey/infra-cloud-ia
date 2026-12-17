@@ -36,8 +36,9 @@ const WARMUP = __ENV.WARMUP || "15s";
 const SLEEP = Number(__ENV.SLEEP || 0);
 const FAULT_SHARE = Number(__ENV.FAULT_SHARE || 0.2);
 const FORMAT = __ENV.FORMAT || "simulator";
-// Identifica la corrida: con el formato "contrato" la clave idempotente es
-// (plant_id, run_id, sample_index) y no queremos que la API deduplique.
+// Identifica la corrida (en el Job, el UID del pod): con el formato
+// "contrato" la clave idempotente es (plant_id, run_id, sample_index) y no
+// queremos que la API deduplique pedidos de una corrida anterior.
 const TEST_ID = __ENV.TEST_ID || `${Date.now()}`;
 
 const hasWarmup = !/^0+[a-z]*$/.test(WARMUP);
@@ -60,6 +61,11 @@ if (hasWarmup) {
 
 export const options = {
   scenarios,
+  // Una conexión nueva por pedido: kube-proxy reparte por conexión, así que
+  // con keep-alive las réplicas que agrega el HPA no recibirían carga de los
+  // VUs que ya estaban conectados. La latencia incluye abrir la conexión
+  // (dentro del cluster, menos de un milisegundo).
+  noVUConnectionReuse: true,
   // p50 = la mediana, p95 = el 95 % de los pedidos tardó menos que esto.
   summaryTrendStats: ["avg", "min", "med", "p(90)", "p(95)", "p(99)", "max"],
   // Los umbrales sobre {scenario:measure} hacen que el resumen JSON traiga

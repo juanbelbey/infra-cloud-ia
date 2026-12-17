@@ -299,9 +299,16 @@ reusa. Si algo de la base importa (por ejemplo, las predicciones para el
 informe), respaldalo al bucket **antes** del paso 2:
 
 ```bash
-kubectl exec postgres-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \
-  | gcloud storage cp - gs://diploia-511219-tep-data/backups/tep-$(date +%Y%m%d-%H%M).sql
+# Primero a un archivo local: si pg_dump falla, no se sube nada ni se sigue.
+DUMP=/tmp/tep-$(date +%Y%m%d-%H%M).sql
+kubectl exec postgres-0 -- sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$DUMP" \
+  && [ -s "$DUMP" ] && tail -n 3 "$DUMP" | grep -q "PostgreSQL database dump complete" \
+  && gcloud storage cp "$DUMP" gs://diploia-511219-tep-data/backups/ \
+  && echo "RESPALDO OK: $DUMP" || echo "RESPALDO FALLÓ: no sigas con el apagado"
 ```
+
+Seguí solo si dice `RESPALDO OK` (pg_dump escribe `PostgreSQL database dump
+complete` al final cuando terminó bien).
 
 Después, en este orden:
 

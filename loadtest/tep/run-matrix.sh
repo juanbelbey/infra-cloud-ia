@@ -129,9 +129,14 @@ restore_hpa() {
   if [ "$HPA_OFF" = 1 ]; then
     log "Vuelvo a prender el HPA del release $RELEASE"
     # replicaCount=1 deja prolijos los valores (con HPA no se usa).
-    helm_set --set autoscaling.enabled=true --set replicaCount=1 || \
+    # Si falla, HPA_OFF sigue en 1 (el trap de salida lo reintenta) y se
+    # devuelve error: no se sigue con la prueba de HPA con el HPA apagado.
+    if helm_set --set autoscaling.enabled=true --set replicaCount=1; then
+      HPA_OFF=0
+    else
       echo "ATENCIÓN: no se pudo prender el HPA. Si 'helm status $RELEASE' dice pending-upgrade, primero 'helm rollback $RELEASE'; después: helm upgrade $RELEASE $CHART -n $NS --reuse-values --set autoscaling.enabled=true" >&2
-    HPA_OFF=0
+      return 1
+    fi
   fi
 }
 # Pase lo que pase (error, Ctrl+C), el HPA vuelve a quedar prendido.
@@ -182,10 +187,11 @@ wait_job() {
 }
 
 save_results() {
-  local job=$1 name=$2
+  local job=$1 name=$2 dur=$3
   say "kubectl -n $NS logs job/$job > $OUT/$name.log"
   say "extraer el JSON entre ===K6_SUMMARY_BEGIN/END=== > $OUT/$name.json"
   say "kubectl -n $NS top pods > $OUT/$name.top.txt"
+  say "agregar \"medicion\" (pedidos ÷ $dur) al JSON"
   [ "$DRY_RUN" = 1 ] && return 0
   kubectl -n "$NS" logs "job/$job" > "$OUT/$name.log" || true
   sed -n '/^===K6_SUMMARY_BEGIN===$/,/^===K6_SUMMARY_END===$/p' "$OUT/$name.log" \
@@ -193,13 +199,24 @@ save_results() {
   [ -s "$OUT/$name.json" ] || echo "ATENCIÓN: $name sin resumen JSON (ver $name.log)" >&2
   # CPU y memoria al final de la corrida (metrics-server promedia ~1 min).
   kubectl -n "$NS" top pods > "$OUT/$name.top.txt" 2>&1 || true
+  # El "rate" de k6 divide por la duración TOTAL (calentamiento incluido):
+  # el throughput real de la medición es count ÷ DURATION. Se agrega al JSON
+  # como "medicion" (si hay jq; si no, se calcula después con esa fórmula).
   if command -v jq >/dev/null 2>&1 && [ -s "$OUT/$name.json" ]; then
+    local secs; secs=$(to_seconds "$dur")
+    if jq --argjson s "$secs" '.medicion = {duracion_s: $s,
+          pedidos: (.metrics["http_reqs{scenario:measure}"].count // null),
+          pedidos_por_s: ((.metrics["http_reqs{scenario:measure}"].count // 0) / $s)}' \
+        "$OUT/$name.json" > "$OUT/$name.json.tmp"; then
+      mv "$OUT/$name.json.tmp" "$OUT/$name.json"
+    else
+      rm -f "$OUT/$name.json.tmp"
+    fi
     jq -r --arg n "$name" '
       .metrics as $m
       | ($m["http_req_duration{scenario:measure}"] // {}) as $d
-      | ($m["http_reqs{scenario:measure}"] // {}) as $r
       | ($m["http_req_failed{scenario:measure}"] // {}) as $f
-      | "\($n): p50=\($d.med // "?")ms p95=\($d["p(95)"] // "?")ms req/s=\($r.rate // "?") errores=\($f.value // "?")"
+      | "\($n): p50=\($d.med // "?")ms p95=\($d["p(95)"] // "?")ms req/s=\(if .medicion.pedidos_por_s then (.medicion.pedidos_por_s * 10 | round / 10) else "?" end) errores=\($f.value // "?")"
     ' "$OUT/$name.json" || true
   fi
 }
@@ -211,9 +228,9 @@ run_k6() {
   log "k6 $name: $vus VUs durante $dur (+ $WARMUP de calentamiento) contra $TARGET_URL"
   apply_job "$job" "$vus" "$dur"
   if wait_job "$job" "$timeout"; then
-    save_results "$job" "$name"
+    save_results "$job" "$name" "$dur"
   else
-    save_results "$job" "$name"
+    save_results "$job" "$name" "$dur"
     run kubectl -n "$NS" delete job "$job" --ignore-not-found
   fi
 }

@@ -49,7 +49,10 @@ pedido y cuántos por segundo puedo atender sin errores?** Tres números:
 
 - **Latencia**: cuánto tarda un pedido desde que sale hasta que vuelve la
   respuesta. k6 la llama `http_req_duration`.
-- **Throughput**: pedidos completados por segundo (`http_reqs` → `rate`).
+- **Throughput**: pedidos completados por segundo. Ojo: el `rate` de k6 divide
+  por la duración **total**, calentamiento incluido. El de la medición es
+  `count ÷ DURATION`; `run-matrix.sh` lo guarda en el JSON como
+  `medicion.pedidos_por_s`.
 - **Errores**: fracción de pedidos que fallaron (`http_req_failed` → `value`;
   0,02 = 2 %). Un sistema que contesta rápido pero con 30 % de errores no
   aguanta esa carga.
@@ -108,12 +111,13 @@ El **Job** de k6 es un pod más del cluster: le pega a `http://tep-api:8000`, el
 DNS del Service, y kube-proxy reparte las conexiones entre todas las réplicas
 listas. Es el mismo camino que usan el simulador y las plantas.
 
-Detalle fino: k6 reusa conexiones (keep-alive) y kube-proxy reparte **por
-conexión**, no por pedido. Con 1 VU hay una conexión y la atiende un solo pod;
-con 10 VUs hay 10 conexiones repartidas. Es otra razón por la que más réplicas
-no cambian nada a 1 VU. (Vale para la API real con uvicorn; la API de prueba
-habla HTTP/1.0 y abre una conexión por pedido, así que ahí se reparte por
-pedido.)
+Detalle fino: kube-proxy reparte **por conexión**, no por pedido. Si k6
+reusara conexiones (keep-alive, lo normal), cada VU quedaría pegado al pod que
+le tocó al principio y las réplicas que agrega el HPA no recibirían nada. Por
+eso `k6-tep.js` usa `noVUConnectionReuse: true`: una conexión nueva por pedido,
+que el Service reparte entre todas las réplicas listas. Cuesta abrir la
+conexión (dentro del cluster, menos de un milisegundo) y entra en la latencia
+medida.
 
 ### Por qué la matriz apaga el HPA
 
@@ -263,14 +267,15 @@ mkdir -p /tmp/k6out && chmod 777 /tmp/k6out     # el contenedor de k6 no corre c
 docker run --rm --network host -v "$PWD/loadtest/tep:/scripts:ro" -v /tmp/k6out:/out \
   grafana/k6:2.3.0 run -e TARGET_URL=http://localhost:8000 -e VUS=5 -e DURATION=20s -e WARMUP=5s \
   --summary-export=/out/local.json /scripts/k6-tep.js
-jq '.metrics["http_req_duration{scenario:measure}"], .metrics["http_reqs{scenario:measure}"]' /tmp/k6out/local.json
+jq '.metrics["http_req_duration{scenario:measure}"], .metrics["http_reqs{scenario:measure}"].count' /tmp/k6out/local.json
 docker logs api | head -3        # pedidos de k6-plant-1..5 con last_xmeas_1
 docker rm -f api
 ```
 
-Mirá: `http_req_duration{scenario:measure}` (med, p(95)), `http_reqs{scenario:measure}`
-(rate) y, en el resumen de texto, `checks`. Repetí con `VUS=1` y compará
-con la ley de Little: ¿throughput ≈ VUS ÷ latencia?
+Mirá: `http_req_duration{scenario:measure}` (med, p(95)), la cantidad de
+pedidos medidos (`count`; throughput = count ÷ 20 s, no el `rate`, que incluye
+los 5 s de calentamiento) y, en el resumen de texto, `checks`. Repetí con
+`VUS=1` y compará con la ley de Little: ¿throughput ≈ VUS ÷ latencia?
 
 ---
 
@@ -334,8 +339,7 @@ nuevo). Mirá el resultado:
 
 ```bash
 ls loadtest/tep/results/*/
-jq '.metrics["http_req_duration{scenario:measure}"], .metrics["http_reqs{scenario:measure}"]' \
-  loadtest/tep/results/*/r1-c5.json
+jq '.metrics["http_req_duration{scenario:measure}"], .medicion' loadtest/tep/results/*/r1-c5.json
 cat loadtest/tep/results/*/r1-c5.top.txt    # CPU del pod de la API al final de la corrida
 ```
 
@@ -405,7 +409,7 @@ Prendido: el trap de EXIT corre restore_hpa, que hace helm upgrade --reuse-value
 </details>
 
 <details><summary>13. Con 1 VU, ¿por qué la latencia es igual con 1 y con 5 réplicas?</summary>
-Hay un solo pedido a la vez (y una sola conexión keep-alive): siempre lo atiende un pod y nunca hay cola. Es el piso de latencia del modelo; las réplicas ayudan cuando hay concurrencia.
+Hay un solo pedido a la vez: aunque cada pedido pueda caer en un pod distinto, nunca hay dos juntos ni cola. Es el piso de latencia del modelo; las réplicas ayudan cuando hay concurrencia.
 </details>
 
 <details><summary>14. Al apagar, ¿por qué hay que borrar a mano la PVC y el Secret de postgres, y qué pasa con los datos?</summary>

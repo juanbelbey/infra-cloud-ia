@@ -53,8 +53,12 @@ spec:
               value: "__WARMUP__"
             - name: FORMAT
               value: "__FORMAT__"
+            # UID del pod: distinto en cada corrida aunque el Job se llame
+            # igual, así la API no deduplica pedidos de una corrida anterior.
             - name: TEST_ID
-              value: "__NAME__"
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
           # k6 también usa CPU: si se queda corto, la latencia medida incluye
           # su propia espera y no solo la de la API.
           resources:
