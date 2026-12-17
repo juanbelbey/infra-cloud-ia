@@ -1,0 +1,6 @@
+apiVersion: v2
+name: postgres
+description: PostgreSQL como StatefulSet con PVC, para el historial de predicciones y versiones del trabajo final (TEP).
+type: application
+version: 0.1.0
+appVersion: "16"

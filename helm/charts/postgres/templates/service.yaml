@@ -1,0 +1,33 @@
+# Dos Services:
+# - "postgres": dirección fija para los clientes (la API se conecta a postgres:5432).
+# - "postgres-headless": sin IP propia (clusterIP: None). El StatefulSet lo
+#   necesita para darle a cada pod un nombre DNS estable (postgres-0.postgres-headless).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "postgres.fullname" . }}
+  labels:
+    app: {{ include "postgres.fullname" . }}
+    app.kubernetes.io/name: postgres
+spec:
+  selector:
+    app: {{ include "postgres.fullname" . }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.port }}
+      name: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "postgres.fullname" . }}-headless
+  labels:
+    app: {{ include "postgres.fullname" . }}
+spec:
+  clusterIP: None
+  selector:
+    app: {{ include "postgres.fullname" . }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.port }}
+      name: postgres

@@ -1,0 +1,9 @@
+# Overrides para un cluster local k3s / k3d: la imagen se construye local y
+# se copia al cluster (no se baja de Artifact Registry).
+image:
+  repository: tep-api
+  tag: local
+  pullPolicy: Never # ErrImageNeverPull = falta copiar la imagen al cluster
+
+autoscaling:
+  enabled: false
