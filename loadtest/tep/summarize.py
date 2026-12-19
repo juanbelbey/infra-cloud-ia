@@ -147,9 +147,15 @@ def parse_summary(data: dict, prueba: str, replicas: int | None, vus: int,
     # run-matrix.sh escribe pedidos_por_s = 0 si faltan las submétricas
     # (pedidos = null): en ese caso se recalcula con el conteo general.
     rps = _num(medicion.get("pedidos_por_s")) if medicion.get("pedidos") is not None else None
+    measured = "http_reqs{scenario:measure}" in metrics
     if rps is None and count is not None and duration_s > 0:
-        rps = count / duration_s
-        notas.append(f"throughput = pedidos ÷ {duration_s} s")
+        if measured:
+            rps = count / duration_s
+            notas.append(f"throughput = pedidos ÷ {duration_s} s")
+        else:
+            # El conteo general incluye el calentamiento: dividirlo por la
+            # duración de la medición inflaría el throughput. Sin dato.
+            notas.append("throughput sin dato: no se puede separar el calentamiento")
 
     err = error_rate(failed)
     if count == 0:

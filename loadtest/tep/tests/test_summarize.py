@@ -61,6 +61,7 @@ def test_falls_back_to_general_metrics_with_note(ejemplo):
     row = summarize.parse_summary(ejemplo, "matriz", 3, 2, 60)
     assert row.p95_ms == 40.0
     assert row.errores_pct == 0.0
+    assert row.pedidos_por_s is None  # el conteo general incluye el calentamiento
     assert "calentamiento" in row.nota
 
 
@@ -184,8 +185,9 @@ def test_plots_are_written(tmp_path, ejemplo):
 def test_medicion_with_null_pedidos_is_recomputed(ejemplo):
     # Así lo escribe run-matrix.sh cuando faltan las submétricas {scenario:measure}.
     ejemplo["medicion"] = {"duracion_s": 60, "pedidos": None, "pedidos_por_s": 0}
+    del ejemplo["metrics"]["http_reqs{scenario:measure}"]
     row = summarize.parse_summary(ejemplo, "matriz", 1, 5, 60)
-    assert row.pedidos_por_s == pytest.approx(3000 / 60)
+    assert row.pedidos_por_s is None  # ni el 0 de run-matrix.sh ni el conteo con calentamiento
 
 
 def test_zero_requests_has_no_error_rate(ejemplo):

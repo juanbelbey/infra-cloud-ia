@@ -79,10 +79,13 @@ export const options = {
 };
 
 // Ventana deslizante: cada VU recorre las filas como una planta distinta.
+// Solo ventanas completas dentro del fragmento (inicio 0 .. filas - WINDOW):
+// si diera la vuelta, uniría la última fila con las primeras y la ventana no
+// sería de lecturas consecutivas (el contrato pide lecturas sin huecos).
 function windowAt(rows, start) {
-  const out = [];
-  for (let i = 0; i < WINDOW; i++) out.push(rows[(start + i) % rows.length]);
-  return out;
+  const starts = rows.length - WINDOW + 1;
+  if (starts < 1) throw new Error(`hacen falta al menos ${WINDOW} filas y hay ${rows.length}`);
+  return rows.slice(start % starts, (start % starts) + WINDOW);
 }
 
 export default function () {
@@ -90,7 +93,7 @@ export default function () {
   const rows = fault ? ROWS.fault : ROWS.normal;
   const sample = __ITER + WINDOW - 1; // índice de la última lectura de la ventana
   const plantId = `k6-plant-${__VU}`;
-  const window = windowAt(rows, (__ITER + __VU) % rows.length);
+  const window = windowAt(rows, __ITER + __VU);
 
   let body;
   if (FORMAT === "contrato") {
