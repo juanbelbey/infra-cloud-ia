@@ -1,0 +1,85 @@
+# Valores por defecto del chart tep-api, pensados para GKE.
+#   GKE:       helm upgrade --install tep-api helm/charts/tep-api \
+#                --set image.repository=$AR/tep-api --set image.tag=<sha o vX.Y.Z> \
+#                --set model.bucket=<project_id>-tep-data
+#   k3s / k3d: ... -f helm/charts/tep-api/values-k3s.yaml
+# Instalalo con el nombre de release "tep-api".
+
+image:
+  # Ruta en Artifact Registry: <REGION>-docker.pkg.dev/<PROJECT_ID>/infra-cloud-template/tep-api
+  repository: tep-api
+  tag: v0
+  pullPolicy: IfNotPresent
+
+service:
+  # Puerto en el que escucha la API dentro del contenedor (uvicorn).
+  # Si la imagen de la API usa otro, se cambia acá o con --set service.port=...
+  port: 8000
+
+# Solo se usa con autoscaling.enabled=false: así se fijan 1, 3 o 5 réplicas
+# para las pruebas de carga que pide la consigna.
+replicaCount: 1
+
+# El HPA mira la CPU promedio de los pods. "60" significa: el 60 % de lo que
+# cada pod pidió en resources.requests.cpu (100m). Por eso requests importa.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 60
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Conexión a la base de datos (chart postgres). La API recibe las variables
+# estándar de Postgres (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD); la
+# clave sale del Secret del chart postgres, nunca de este archivo.
+postgres:
+  enabled: true
+  host: postgres
+  port: 5432
+  secretName: postgres
+
+# Dónde está el modelo. La API carga al arrancar la versión indicada
+# (o la "activa" que registra el Job de reentrenamiento).
+model:
+  bucket: ""
+  version: active
+
+# Variables extra para la API, si Santi necesita alguna más:
+#   extraEnv:
+#     - name: LOG_LEVEL
+#       value: info
+extraEnv: []
+
+# Reentrenamiento (imagen trainer de Santi): CronJob suspendido que sirve de
+# molde (ver templates/trainer-cronjob.yaml). Apagado: no crea nada.
+#   helm upgrade tep-api helm/charts/tep-api --reuse-values --set trainer.enabled=true
+#   kubectl create job tep-train-$(date +%Y%m%d-%H%M) --from=cronjob/tep-api-trainer
+trainer:
+  enabled: false
+  image:
+    # Vacío = misma ruta que image.repository cambiando tep-api por trainer.
+    repository: ""
+    # Vacío = el mismo tag que la API (ci.yml publica todo con el mismo sha).
+    tag: ""
+  # suspend: true = nunca corre solo, solo con `kubectl create job --from`.
+  suspend: true
+  schedule: "0 3 * * 0"
+  backoffLimit: 1
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 21600
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  # Variables extra que necesite el trainer (por ejemplo, qué corridas usar).
+  extraEnv: []

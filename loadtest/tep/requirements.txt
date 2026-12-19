@@ -1,0 +1,3 @@
+# summarize.py: solo matplotlib para los gráficos (la tabla usa la biblioteca
+# estándar). k6 no se instala: corre como Job en el cluster.
+matplotlib>=3.8,<4

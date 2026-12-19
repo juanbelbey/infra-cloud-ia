@@ -20,13 +20,13 @@ K3D_ARGS      ?=
 # Charts and images are discovered from the tree, so removing a folder
 # (for example model/ or pow/) does not break these targets.
 CHARTS        := $(notdir $(wildcard helm/charts/*))
-IMAGES        := $(foreach d,app model pow,$(if $(wildcard $(d)/Dockerfile),$(d))) anvil-exporter
-TF_ROOTS      := envs/dev envs/prod modules/network modules/vm modules/artifact-registry modules/gke
+IMAGES        := $(foreach d,app model pow simulator,$(if $(wildcard $(d)/Dockerfile),$(d))) anvil-exporter
+TF_ROOTS      := envs/dev envs/prod envs/tep-data modules/network modules/vm modules/artifact-registry modules/gke modules/bucket
 PYTEST        := uv run --python $(PYTHON) --with-requirements requirements.txt --with pytest --with httpx pytest -q
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor test test-app test-model test-pow test-exporter test-contracts \
-        build build-app build-model build-pow build-exporter \
+.PHONY: help doctor test test-app test-model test-pow test-exporter test-contracts test-simulator \
+        build build-app build-model build-pow build-exporter build-simulator \
         compose-up compose-down compose-reset compose-anvil-up compose-anvil-down compose-anvil-reset \
         tf-fmt tf-validate helm-lint helm-template k3d-up k3d-images k3d-down loadtest clean
 
@@ -37,7 +37,7 @@ doctor: ## check the tools you need (run it first)
 	@./scripts/doctor.sh
 
 # --- tests -------------------------------------------------------------------
-test: test-app test-model test-pow test-exporter test-contracts ## every test suite
+test: test-app test-model test-pow test-exporter test-contracts test-simulator ## every test suite
 
 test-app: ## pytest of the servicio patron (class 1)
 	cd app && $(PYTEST)
@@ -50,6 +50,9 @@ test-pow: ## pytest of the PoW baseline node
 
 test-exporter: ## pytest of the Anvil exporter (class 6)
 	cd observability/anvil-exporter && $(PYTEST)
+
+test-simulator: ## pytest del simulador de plantas TEP (sin red)
+	cd simulator && $(PYTEST)
 
 test-contracts: ## forge fmt --check + forge test, like contracts.yml (Foundry docker image if forge is not installed)
 	@if command -v forge >/dev/null 2>&1; then \
@@ -71,6 +74,9 @@ build-model: ## model:TAG
 
 build-pow: ## pow:TAG
 	docker build -t pow:$(TAG) ./pow
+
+build-simulator: ## simulator:TAG (simulador de plantas TEP)
+	docker build -t simulator:$(TAG) ./simulator
 
 build-exporter: ## anvil-exporter:TAG
 	docker build -t anvil-exporter:$(TAG) ./observability/anvil-exporter

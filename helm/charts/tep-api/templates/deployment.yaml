@@ -1,0 +1,60 @@
+# Deployment (no StatefulSet): la API no guarda estado propio. Cada pedido
+# trae su ventana de 10 lecturas y el historial va a Postgres, así que
+# cualquier réplica puede atender cualquier pedido y el HPA puede sumar o
+# sacar pods sin perder nada.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tep-api.fullname" . }}
+  labels:
+    app: {{ include "tep-api.fullname" . }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  # Con el HPA prendido, el HPA decide las réplicas: si se fijaran acá, cada
+  # `helm upgrade` pisaría lo que eligió el HPA.
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ include "tep-api.fullname" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "tep-api.fullname" . }}
+    spec:
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.service.port }}
+              name: http
+          env:
+            - name: PORT
+              value: {{ .Values.service.port | quote }}
+            - name: MODEL_BUCKET
+              value: {{ .Values.model.bucket | quote }}
+            - name: MODEL_VERSION
+              value: {{ .Values.model.version | quote }}
+            {{- if .Values.postgres.enabled }}
+            {{- include "tep-api.pgEnv" . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # readiness: ¿le mando tráfico? (no, hasta que el modelo cargó)
+          # liveness: ¿está viva? (si no responde, Kubernetes la reinicia)
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.service.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.service.port }}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

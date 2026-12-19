@@ -1,0 +1,15 @@
+{
+  "_comentario": "Resumen de k6 INVENTADO para los tests de summarize.py. Tiene la forma de --summary-export (más el campo medicion que agrega run-matrix.sh). No es una medición.",
+  "root_group": {"name": "", "path": "", "id": "d41d8cd98f00b204e9800998ecf8427e", "groups": {}, "checks": {}},
+  "metrics": {
+    "http_req_duration": {"avg": 20.0, "min": 5.0, "med": 18.0, "max": 400.0, "p(90)": 30.0, "p(95)": 40.0, "p(99)": 90.0},
+    "http_req_duration{scenario:measure}": {"avg": 12.0, "min": 5.0, "med": 10.0, "max": 120.0, "p(90)": 20.0, "p(95)": 25.0, "p(99)": 60.0, "thresholds": {"p(95)<2000": false}},
+    "http_reqs": {"count": 3500, "rate": 46.6667},
+    "http_reqs{scenario:measure}": {"count": 3000, "rate": 40.0, "thresholds": {"count>0": false}},
+    "http_req_failed": {"passes": 0, "fails": 3500, "value": 0},
+    "http_req_failed{scenario:measure}": {"passes": 30, "fails": 2970, "value": 0.01, "thresholds": {"rate<0.05": false}},
+    "checks{scenario:measure}": {"passes": 2970, "fails": 30, "value": 0.99, "thresholds": {"rate>0.95": false}},
+    "vus": {"value": 5, "min": 5, "max": 5}
+  },
+  "medicion": {"duracion_s": 60, "pedidos": 3000, "pedidos_por_s": 50.0}
+}
