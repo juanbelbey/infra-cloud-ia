@@ -262,6 +262,10 @@ loadtest/tep/run-matrix.sh --replicas 1 --vus 5 --skip-hpa
   `rN-cM.log`, `rN-cM.top.txt` (CPU/memoria de los pods), `entorno.txt`
   (imagen, nodos, valores) y, de la prueba de HPA, `hpa-watch.txt`.
   **Commitealos**: son la evidencia del informe.
+- Tabla y gráficos para el informe: `python3 loadtest/tep/summarize.py`
+  (toma la carpeta más nueva de `results/`) escribe ahí `resumen.csv`,
+  `resumen.md`, `latencia_p95.png` y `throughput.png`. Necesita matplotlib:
+  `pip install -r loadtest/tep/requirements.txt`.
 - Si algo falla a mitad de camino, el script vuelve a prender el HPA solo.
 - Con la API real, si implementa el contrato de Rodri: `--format contrato`.
 

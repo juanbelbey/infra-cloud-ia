@@ -23,7 +23,7 @@ revisión de Juan. Entrega: **domingo 20/12/2026**.
 | 1 | Lun 14/12 | Bucket (OpenTofu, root propio), chart `postgres`, chart `tep-api`, ServiceMonitor, deploy.yml | En revisión (PR #1 del fork); va al upstream en un solo PR junto con los bloques 2 y 3 (`REPASO_bloque3.md` §5) |
 | 2 | Mar 15/12 noche | CI/CD con imágenes nuevas; simulador (varias plantas, tiempo acelerado, falla inyectable) + chart | En revisión (PR #2 del fork); sin practicar todavía |
 | 3 | Mié 16/12 noche | k6 con ventana TEP y matriz réplicas × concurrencia (`loadtest/tep/`); plantilla del Job de reentrenamiento (CronJob suspendido en `tep-api`); guía de despliegue y apagado (`DEPLOY.md`) | En revisión (rama `infra/bloque-3`, PR #3 del fork); práctica en GKE el sáb 19/12 |
-| 4 | Vie 18/12 noche | Script para juntar resultados; borrador de la sección "arquitectura real" del informe | Pendiente |
+| 4 | Vie 18/12 noche | `loadtest/tep/summarize.py` (tabla CSV/Markdown y gráficos de la matriz); borrador de las secciones de infraestructura del informe (`INFORME_infra.md`); plan del fin de semana (`CHECKLIST_ENTREGA.md`) | En revisión (rama `infra/bloque-4`); se ejecuta el sáb 19 y dom 20/12 |
 
 ## Contratos con el resto del grupo
 

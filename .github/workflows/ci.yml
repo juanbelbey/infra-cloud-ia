@@ -1,6 +1,6 @@
 # Class 4 (CI/CD with GitHub Actions and OIDC).
 #   1) pytest for app/, model/, pow/ and the Anvil exporter
-#      (trabajo final TEP: también simulator/; tep-api/ y trainer/ comentados
+#      (trabajo final TEP: también simulator/ y loadtest/tep/; tep-api/ y trainer/ comentados
 #      abajo hasta que Santi suba esas carpetas)
 #   2) docker build + smoke test (/healthz) for each service
 #   3) on a push to main or a vX.Y.Z tag: push to Artifact Registry,
@@ -41,6 +41,8 @@ jobs:
           - agentic-rag
           # Trabajo final TEP.
           - simulator
+          # Resumen de las pruebas de carga (summarize.py); solo tests, no es imagen.
+          - loadtest/tep
           # Descomentar cuando existan las carpetas de Santi (con requirements.txt y tests/):
           # - tep-api
           # - trainer
