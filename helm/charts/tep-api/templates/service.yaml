@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tep-api.fullname" . }}
+  labels:
+    app: {{ include "tep-api.fullname" . }}
+    # Label fijo (no depende del nombre de release): el ServiceMonitor de
+    # observability/servicemonitors.yaml lo usa para encontrar la API.
+    app.kubernetes.io/name: tep-api
+spec:
+  selector:
+    app: {{ include "tep-api.fullname" . }}
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.port }}
+      name: http

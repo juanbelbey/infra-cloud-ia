@@ -30,7 +30,7 @@ on:
         required: true
         type: string
       charts:
-        description: "Charts to deploy (space separated, those missing in helm/charts are skipped). Default: servicio-patron model."
+        description: "Charts to deploy (space separated, those missing in helm/charts are skipped). Trabajo final: postgres tep-api simulator, solo cuando ci.yml ya publique esas imágenes con este tag. Default: servicio-patron model."
         required: false
         default: "servicio-patron model"
         type: string
@@ -115,14 +115,44 @@ jobs:
       - name: helm upgrade --install
         env:
           CHARTS: ${{ inputs.charts }}
+          # Trabajo final: clave de Postgres desde un secret del repo
+          # (Settings > Secrets and variables > Actions > Secrets > POSTGRES_PASSWORD).
+          PG_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         run: |
-          for chart in $CHARTS; do
+          # postgres va primero: tep-api lee la clave de su Secret al arrancar.
+          # simulator va último: empieza a mandar pedidos apenas arranca, así
+          # que tep-api tiene que estar lista (--wait) antes.
+          ordered=""
+          case " $CHARTS " in *" postgres "*) ordered="postgres" ;; esac
+          for c in $CHARTS; do
+            case "$c" in postgres|simulator) ;; *) ordered="$ordered $c" ;; esac
+          done
+          case " $CHARTS " in *" simulator "*) ordered="$ordered simulator" ;; esac
+          for chart in $ordered; do
             [ -d "helm/charts/$chart" ] || { echo "skip $chart (not in helm/charts)"; continue; }
+            case "$chart" in
+              postgres)
+                # Imagen pública de Postgres: no se pisa con Artifact Registry.
+                [ -n "$PG_PASSWORD" ] || { echo "::error::falta el secret POSTGRES_PASSWORD"; exit 1; }
+                helm upgrade --install postgres helm/charts/postgres \
+                  --set-literal auth.password="$PG_PASSWORD" \
+                  --wait --timeout 5m
+                continue
+                ;;
+              tep-api)
+                # El bucket lo crea terraform/envs/tep-data (aparte, a mano).
+                extra=(--set model.bucket="${PROJECT_ID}-tep-data")
+                ;;
+              *)
+                extra=()
+                ;;
+            esac
             image="$chart"
             [ "$chart" = servicio-patron ] && image=app
             helm upgrade --install "$chart" "helm/charts/$chart" \
               --set image.repository="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$image" \
               --set image.tag="$IMAGE_TAG" \
+              "${extra[@]}" \
               --wait --timeout 5m
           done
           kubectl get pods,svc,hpa,pvc
